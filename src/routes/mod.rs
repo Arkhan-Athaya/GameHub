@@ -1,3 +1,5 @@
+mod community;
+
 use std::{process::Stdio, time::Duration};
 
 use axum::{
@@ -11,7 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::process::Command;
 
-use super::db::audit;
+use crate::db::{audit, points};
 use crate::{
     auth,
     models::{App, Error, Result, Role},
@@ -19,7 +21,9 @@ use crate::{
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .merge(community::routes())
         .route("/api/member/surveys/:id", post(answer))
+        .route("/api/member/redeem/:id", post(redeem))
         .route("/api/member/rewards/:id", post(redeem))
         .route("/api/member/giveaways/:id", post(join))
         .route("/api/gm/entries/:id", post(decide))
@@ -28,7 +32,8 @@ pub fn routes() -> Router<App> {
         .route("/api/admin/promotions", post(publish))
         .route("/api/admin/surveys", post(save_survey))
         .route("/api/admin/surveys/:id", post(toggle_survey))
-        .route("/api/internal/sync-oop", post(sync_oop))
+        .route("/api/internal/sync-oop", post(sync_logic))
+        .route("/api/internal/sync-logic", post(sync_logic))
 }
 
 #[derive(Deserialize)]
@@ -52,23 +57,27 @@ async fn answer(
     let user = auth::require(&app, &headers, Role::Member).await?;
     let answer = field(&form.answer, 3, 1500)?;
     let mut tx = app.db.begin().await?;
-    let awarded: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO survey_answers(survey_id,user_id,answer,awarded)
-        SELECT id,?,?,points FROM surveys WHERE id=? AND active=1
-        ON CONFLICT(survey_id,user_id) DO NOTHING RETURNING awarded",
+    let revision: Option<(i64, String)> =
+        sqlx::query_as("SELECT points,title FROM surveys WHERE id=? AND active=1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (awarded, title) =
+        revision.ok_or_else(|| Error::conflict("Survei sedang dinonaktifkan."))?;
+    let inserted = sqlx::query(
+        "INSERT IGNORE INTO survey_answers(survey_id,user_id,answer,awarded,submitted_at)
+        VALUES(?,?,?,?,UNIX_TIMESTAMP())",
     )
+    .bind(id)
     .bind(user.id)
     .bind(answer)
-    .bind(id)
-    .fetch_optional(&mut *tx)
+    .bind(awarded)
+    .execute(&mut *tx)
     .await?;
-    let awarded = awarded
-        .ok_or_else(|| Error::conflict("Survei sudah dijawab atau sedang dinonaktifkan."))?;
-    sqlx::query("UPDATE users SET points=points+? WHERE id=?")
-        .bind(awarded)
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await?;
+    if inserted.rows_affected() != 1 {
+        return Err(Error::conflict("Survei sudah dijawab."));
+    }
+    points(&mut tx, user.id, awarded, &title).await?;
     audit(
         &mut tx,
         user.id,
@@ -89,29 +98,33 @@ async fn redeem(
     auth::check_csrf(&app, &form.csrf)?;
     let user = auth::require(&app, &headers, Role::Member).await?;
     let mut tx = app.db.begin().await?;
-    let claimed: Option<i64> = sqlx::query_scalar("UPDATE serial_keys SET owner_id=?,assigned_at=unixepoch()
-        WHERE id=(SELECT id FROM serial_keys WHERE reward_id=? AND owner_id IS NULL ORDER BY id LIMIT 1)
-        AND NOT EXISTS(SELECT 1 FROM serial_keys WHERE reward_id=? AND owner_id=?)
-        RETURNING id")
-        .bind(user.id).bind(id).bind(id).bind(user.id).fetch_optional(&mut *tx).await?;
-    if claimed.is_none() {
-        return Err(Error::conflict(
-            "Stok habis, hadiah tidak tersedia, atau hadiah sudah ada di brankas.",
-        ));
+    let reward: Option<(String, i64)> =
+        sqlx::query_as("SELECT title,cost FROM rewards WHERE id=? FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (title, cost) = reward.ok_or_else(|| Error::missing("Hadiah tidak tersedia."))?;
+    let owned: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM key_inventory WHERE reward_id=? AND owner_id=?")
+            .bind(id)
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if owned > 0 {
+        return Err(Error::conflict("Hadiah sudah ada di brankas."));
     }
-    let (title, cost): (String, i64) = sqlx::query_as("SELECT title,cost FROM rewards WHERE id=?")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let debit = sqlx::query("UPDATE users SET points=points-? WHERE id=? AND points>=?")
-        .bind(cost)
-        .bind(user.id)
-        .bind(cost)
-        .execute(&mut *tx)
-        .await?;
-    if debit.rows_affected() != 1 {
-        return Err(Error::conflict("Saldo poin belum cukup."));
-    }
+    let available: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM key_inventory WHERE reward_id=? AND status='AVAILABLE' AND demo=?
+        ORDER BY id LIMIT 1 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(user.is_demo)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let key = available.ok_or_else(|| Error::conflict("Stok habis."))?;
+    points(&mut tx, user.id, -cost, &format!("Klaim {title}")).await?;
+    sqlx::query("UPDATE key_inventory SET owner_id=?,assigned_at=UNIX_TIMESTAMP(),status='CLAIMED' WHERE id=?")
+        .bind(user.id).bind(key).execute(&mut *tx).await?;
     audit(
         &mut tx,
         user.id,
@@ -133,9 +146,8 @@ async fn join(
     let user = auth::require(&app, &headers, Role::Member).await?;
     let mut tx = app.db.begin().await?;
     let inserted = sqlx::query(
-        "INSERT INTO giveaway_entries(giveaway_id,user_id)
-        SELECT id,? FROM giveaways WHERE id=? AND closes_at>unixepoch()
-        ON CONFLICT(giveaway_id,user_id) DO NOTHING",
+        "INSERT IGNORE INTO giveaway_entries(giveaway_id,user_id)
+        SELECT id,? FROM giveaways WHERE id=? AND closes_at>UNIX_TIMESTAMP()",
     )
     .bind(user.id)
     .bind(id)
@@ -145,6 +157,13 @@ async fn join(
         return Err(Error::conflict(
             "Pendaftaran sudah tercatat atau undian telah ditutup.",
         ));
+    }
+    let (name, cost): (String, i64) = sqlx::query_as("SELECT title,cost FROM giveaways WHERE id=?")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if cost > 0 {
+        points(&mut tx, user.id, -cost, &name).await?;
     }
     audit(
         &mut tx,
@@ -179,8 +198,7 @@ async fn create_giveaway(
     }
     let mut tx = app.db.begin().await?;
     let inserted = sqlx::query(
-        "INSERT INTO giveaways(title,description,closes_at)
-        VALUES(?,?,unixepoch()+?) ON CONFLICT(title) DO NOTHING",
+        "INSERT IGNORE INTO giveaways(title,description,closes_at) VALUES(?,?,UNIX_TIMESTAMP()+?)",
     )
     .bind(title)
     .bind(description)
@@ -216,7 +234,7 @@ async fn decide(
     };
     let mut tx = app.db.begin().await?;
     let changed = sqlx::query(
-        "UPDATE giveaway_entries SET status=?,decided_by=?,decided_at=unixepoch()
+        "UPDATE giveaway_entries SET status=?,decided_by=?,decided_at=UNIX_TIMESTAMP()
         WHERE id=? AND status='pending'",
     )
     .bind(decision)
@@ -248,26 +266,37 @@ async fn add_stock(
 ) -> Result<Redirect> {
     auth::check_csrf(&app, &form.csrf)?;
     let gm = auth::require(&app, &headers, Role::GameMaster).await?;
-    let code = field(&form.code, 5, 128)?;
-    if !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-        return Err(Error::bad(
-            "Serial harus berisi huruf, angka, atau tanda hubung.",
-        ));
+    let mut codes = std::collections::BTreeSet::new();
+    for line in form.code.lines().filter(|line| !line.trim().is_empty()) {
+        let code = field(line, 5, 128)?;
+        if !code
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return Err(Error::bad(
+                "Serial harus berisi huruf, angka, atau tanda hubung.",
+            ));
+        }
+        if !codes.insert(code.to_ascii_uppercase()) {
+            return Err(Error::bad("Daftar berisi serial yang sama."));
+        }
+        if codes.len() > 100 {
+            return Err(Error::bad("Masukkan maksimal 100 serial sekali kirim."));
+        }
     }
-    let code = code.to_ascii_uppercase();
+    if codes.is_empty() {
+        return Err(Error::bad("Masukkan minimal satu serial."));
+    }
     let mut tx = app.db.begin().await?;
-    let inserted = sqlx::query(
-        "INSERT INTO serial_keys(reward_id,code)
-        SELECT id,? FROM rewards WHERE id=? ON CONFLICT(code) DO NOTHING",
-    )
-    .bind(code)
-    .bind(form.reward_id)
-    .execute(&mut *tx)
-    .await?;
-    if inserted.rows_affected() != 1 {
-        return Err(Error::conflict(
-            "Serial sudah tercatat atau hadiah tidak ditemukan.",
-        ));
+    for code in codes {
+        let inserted = sqlx::query(
+            "INSERT IGNORE INTO key_inventory(reward_id,code,demo) SELECT id,?,? FROM rewards WHERE id=?")
+            .bind(code).bind(gm.is_demo).bind(form.reward_id).execute(&mut *tx).await?;
+        if inserted.rows_affected() != 1 {
+            return Err(Error::conflict(
+                "Serial sudah tercatat atau hadiah tidak ditemukan.",
+            ));
+        }
     }
     audit(
         &mut tx,
@@ -293,6 +322,9 @@ struct Promo {
     cores: i64,
     storage: i64,
     days: i64,
+    #[serde(default)]
+    catalog_only: bool,
+    game_id: Option<i64>,
 }
 
 async fn publish(
@@ -305,24 +337,41 @@ async fn publish(
     let title = field(&form.title, 2, 100)?;
     let genre = field(&form.genre, 2, 60)?;
     let description = field(&form.description, 5, 1200)?;
-    if !matches!(form.platform.as_str(), "Epic" | "Steam" | "GOG")
-        || !(1..=60).contains(&form.days)
-        || !(1..=10_000_000).contains(&form.price)
-        || !(1..=512).contains(&form.ram)
+    if !matches!(form.platform.as_str(), "Epic Games" | "Steam" | "GOG")
+        || (!form.catalog_only && !(1..=60).contains(&form.days))
+        || !(0..=10_000_000).contains(&form.price)
+        || !(0..=512).contains(&form.ram)
         || !(0..=128).contains(&form.vram)
-        || !(1..=128).contains(&form.cores)
-        || !(1..=4096).contains(&form.storage)
+        || !(0..=128).contains(&form.cores)
+        || !(0..=4096).contains(&form.storage)
     {
         return Err(Error::bad(
             "Platform, durasi, harga, atau spesifikasi promo tidak valid.",
         ));
     }
     let mut tx = app.db.begin().await?;
-    let id: i64 = sqlx::query_scalar(
+    if let Some(id) = form.game_id.filter(|_| form.catalog_only) {
+        let updated = sqlx::query("UPDATE games SET title=?,platform=?,genre=?,description=?,price=?,ram=?,vram=?,cores=?,storage=? WHERE id=?")
+            .bind(title).bind(&form.platform).bind(genre).bind(description).bind(form.price).bind(form.ram)
+            .bind(form.vram).bind(form.cores).bind(form.storage).bind(id).execute(&mut *tx).await?;
+        if updated.rows_affected() == 0 {
+            let found: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM games WHERE id=?")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+            if found == 0 {
+                return Err(Error::missing("Game tidak ditemukan."));
+            }
+        }
+        audit(&mut tx, admin.id, "Sunting katalog", title).await?;
+        tx.commit().await?;
+        return Ok(Redirect::to("/admin/catalog"));
+    }
+    let saved = sqlx::query(
         "INSERT INTO games(title,platform,genre,description,price,ram,vram,cores,storage)
-        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(title,platform) DO UPDATE SET genre=excluded.genre,
-        description=excluded.description,price=excluded.price,ram=excluded.ram,vram=excluded.vram,
-        cores=excluded.cores,storage=excluded.storage RETURNING id",
+        VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id),genre=VALUES(genre),
+        description=VALUES(description),price=VALUES(price),ram=VALUES(ram),vram=VALUES(vram),
+        cores=VALUES(cores),storage=VALUES(storage)",
     )
     .bind(title)
     .bind(&form.platform)
@@ -333,20 +382,33 @@ async fn publish(
     .bind(form.vram)
     .bind(form.cores)
     .bind(form.storage)
-    .fetch_one(&mut *tx)
-    .await?;
+    .execute(&mut *tx).await?;
+    let id = i64::try_from(saved.last_insert_id()).map_err(|_| Error::internal())?;
+    if form.catalog_only {
+        audit(&mut tx, admin.id, "Sunting katalog", title).await?;
+        tx.commit().await?;
+        return Ok(Redirect::to("/admin/catalog"));
+    }
     sqlx::query(
-        "UPDATE promotions SET expires_at=unixepoch() WHERE game_id=? AND expires_at>unixepoch()",
+        "UPDATE promotions SET expires_at=UNIX_TIMESTAMP() WHERE game_id=? AND expires_at>UNIX_TIMESTAMP()",
     )
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO promotions(game_id,expires_at,author_id) VALUES (?,unixepoch()+?,?)")
+    sqlx::query("INSERT INTO promotions(game_id,expires_at,author_id,published_at) VALUES (?,UNIX_TIMESTAMP()+?,?,UNIX_TIMESTAMP())")
         .bind(id)
         .bind(form.days * 86_400)
         .bind(admin.id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query(
+        "INSERT INTO notifications(game_id,title,body,created_at) VALUES(?,?,?,UNIX_TIMESTAMP())",
+    )
+    .bind(id)
+    .bind("Info game gratis")
+    .bind(format!("{title} sedang gratis di {}.", form.platform))
+    .execute(&mut *tx)
+    .await?;
     audit(&mut tx, admin.id, "Broadcast promo", title).await?;
     tx.commit().await?;
     Ok(Redirect::to("/admin?notice=promo"))
@@ -421,13 +483,16 @@ async fn toggle_survey(
         return Err(Error::bad("Status survei tidak valid."));
     }
     let mut tx = app.db.begin().await?;
-    let title: String =
-        sqlx::query_scalar("UPDATE surveys SET active=? WHERE id=? RETURNING title")
-            .bind(form.active)
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| Error::missing("Survei tidak ditemukan."))?;
+    let title: String = sqlx::query_scalar("SELECT title FROM surveys WHERE id=? FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| Error::missing("Survei tidak ditemukan."))?;
+    sqlx::query("UPDATE surveys SET active=? WHERE id=?")
+        .bind(form.active)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let action = if form.active == 1 {
         "Aktifkan survei"
     } else {
@@ -444,7 +509,7 @@ struct BridgeForm {
     member_id: Option<i64>,
 }
 
-async fn sync_oop(State(app): State<App>, request: Request) -> Result<Response> {
+async fn sync_logic(State(app): State<App>, request: Request) -> Result<Response> {
     auth::require(&app, request.headers(), Role::Admin).await?;
     let (programmatic, member_id) = if let Some(token) = request.headers().get("x-gamehub-csrf") {
         auth::check_csrf(&app, token.to_str().unwrap_or(""))?;
@@ -452,37 +517,30 @@ async fn sync_oop(State(app): State<App>, request: Request) -> Result<Response> 
     } else {
         let Form(form) = Form::<BridgeForm>::from_request(request, &app)
             .await
-            .map_err(|_| Error::bad("Formulir simulasi tidak valid."))?;
+            .map_err(|_| Error::bad("Formulir sinkronisasi tidak valid."))?;
         auth::check_csrf(&app, &form.csrf)?;
         (false, form.member_id)
     };
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/python_oop/gamehub_oop.py");
-    let points: Option<i64> = sqlx::query_scalar(
-        "SELECT points FROM users WHERE role='member'
-        AND (? IS NULL OR id=?)
-        AND ((?=1 AND password_hash IS NULL) OR (?=0 AND password_hash IS NOT NULL))
-        ORDER BY id LIMIT 1",
-    )
-    .bind(member_id)
-    .bind(member_id)
-    .bind(app.demo)
-    .bind(app.demo)
-    .fetch_optional(&app.db)
-    .await?;
-    let points = match (member_id, points) {
-        (Some(_), None) => return Err(Error::missing("Akun Member tidak ditemukan.")),
-        (_, points) => points.unwrap_or(0),
-    };
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/python_logic/gamehub_logic.py");
+    let interpreter = std::env::var("GAMEHUB_PYTHON").unwrap_or_else(|_| {
+        if cfg!(windows) {
+            "python".into()
+        } else {
+            "python3".into()
+        }
+    });
+    let mut command = Command::new(interpreter);
+    command
+        .arg(script)
+        .arg("--json")
+        .env("DATABASE_URL", &app.database_url)
+        .env("PYTHONIOENCODING", "utf-8");
+    if let Some(id) = member_id {
+        command.arg("--member-id").arg(id.to_string());
+    }
     let output = tokio::time::timeout(
-        Duration::from_secs(5),
-        Command::new("python3")
-            .arg(script)
-            .arg("--json")
-            .arg("--saldo")
-            .arg(points.to_string())
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output(),
+        Duration::from_secs(8),
+        command.stdin(Stdio::null()).kill_on_drop(true).output(),
     )
     .await
     .map_err(|_| Error(StatusCode::GATEWAY_TIMEOUT, "Python melebihi batas waktu."))?
@@ -493,25 +551,27 @@ async fn sync_oop(State(app): State<App>, request: Request) -> Result<Response> 
         )
     })?;
     if !output.status.success() {
-        return Err(Error::internal());
+        return Err(Error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Python Logic gagal terhubung. Periksa PyMySQL dan konfigurasi MySQL.",
+        ));
     }
     let report: Value = serde_json::from_slice(&output.stdout).map_err(|_| Error::internal())?;
     sqlx::query(
-        "INSERT INTO oop_sync(id,payload,synced_at) VALUES(1,?,unixepoch())
-        ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,synced_at=excluded.synced_at",
+        "INSERT INTO logic_sync(id,payload,synced_at) VALUES(1,?,UNIX_TIMESTAMP())
+        ON DUPLICATE KEY UPDATE payload=VALUES(payload),synced_at=VALUES(synced_at)",
     )
     .bind(report.to_string())
     .execute(&app.db)
     .await?;
-    let response = if programmatic {
+    Ok(if programmatic {
         Json(report).into_response()
     } else {
         Redirect::to("/admin/bridge").into_response()
-    };
-    Ok(response)
+    })
 }
 
-fn field(value: &str, min: usize, max: usize) -> Result<&str> {
+pub(crate) fn field(value: &str, min: usize, max: usize) -> Result<&str> {
     let value = value.trim();
     if !(min..=max).contains(&value.chars().count()) || value.contains('\0') {
         return Err(Error::bad("Panjang atau isi salah satu kolom tidak valid."));

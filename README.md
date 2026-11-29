@@ -1,49 +1,76 @@
 # GameHub
 
-Aplikasi web lokal untuk katalog game PC, survei sponsor, hadiah poin, dan giveaway komunitas. Rust (Axum) merender halaman HTML dan memproses formulir. Pico CSS 2.1.1 disimpan sebagai konstanta Rust dan dilayani dari server lokal. SQLite menyimpan data, sementara Python 3 menjalankan simulasi OOP.
+**GameHub** adalah portal lokal untuk menemukan diskon dan promo game PC, membandingkan harga marketplace, menjalankan survei sponsor, serta menukar poin dengan game key. Axum merender antarmuka dari Rust, SQLx menyimpan data ke MySQL/MariaDB, dan **Python Logic** membaca database yang sama untuk simulasi transaksi.
 
-## Jalankan
+[Desain GameHub di Figma](https://www.figma.com/design/XESNu5XEdi44cNscXwgiqa/GameHub?node-id=2036-2)
 
-Siapkan Rust stable, toolchain C untuk build SQLite, dan Python 3.10 atau lebih baru. Jalankan dari root repo.
+| Portal | Alur utama |
+| --- | --- |
+| **Guest** | Katalog, pencarian, filter genre dan platform, bandingkan harga, kalender, FAQ, dan cek spesifikasi PC |
+| **Member** | Survei, riwayat poin, redeem, brankas key, giveaway, chat, wishlist, notifikasi, dan peringkat |
+| **Game Master** | Kelola giveaway, approve/reject pendaftaran, tambah stok key, audit, moderasi chat, dan sanksi |
+| **Admin** | Kelola katalog dan survei, terbitkan promo, pantau trafik lokal, dan jalankan Python Logic |
+
+## Jalankan secara lokal
+
+Siapkan Rust stable (edisi 2021, Rust 1.89 atau lebih baru), Python 3.10 atau lebih baru, dan MySQL/MariaDB. Dari panel XAMPP, nyalakan **MySQL**. Server database juga bisa dijalankan mandiri tanpa Apache. GameHub menghubungi database melalui TCP ke `127.0.0.1:3306`.
+
+| Sistem | Menyalakan database |
+| --- | --- |
+| Linux | Start **MySQL Database** pada XAMPP, atau jalankan layanan MariaDB bawaan distro. |
+| Windows | Klik **Start** di baris **MySQL** pada XAMPP Control Panel. Siapkan Rust dengan linker MSVC. |
+| macOS | Start **MySQL Database** pada XAMPP Manager, atau jalankan MySQL/MariaDB lokal. Siapkan Xcode Command Line Tools untuk kompilasi. |
+
+### Linux dan macOS
 
 ```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r python_logic/requirements.txt
+export GAMEHUB_PYTHON="$PWD/.venv/bin/python"
 cargo run
 ```
 
-Buka <http://127.0.0.1:3000> dan klik **Daftar Member**. Aplikasi membuat `gamehub.db` saat pertama dijalankan. Katalog dan daftar hadiah tersedia dari awal. Admin dan Game Master mengisi promo, survei, giveaway, dan stok serial.
+### Windows PowerShell
 
-## Buat akun staf
-
-Jalankan dari root repo agar perintah memakai database yang sama. Terminal akan meminta dan mengonfirmasi kata sandi secara tersembunyi.
-
-```bash
-cargo run -- user-add admin admin_lokal
-cargo run -- user-add gm gm_lokal
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r python_logic\requirements.txt
+$env:GAMEHUB_PYTHON = "$PWD\.venv\Scripts\python.exe"
+cargo run
 ```
 
-Buka menu **Masuk** dengan akun yang dibuat. Registrasi dari web membuat akun Member. Kata sandi minimal 12 karakter dan disimpan sebagai hash Argon2id. GameHub mendengarkan di loopback untuk pemakaian lokal. Cadangkan `gamehub.db` untuk menyimpan akun dan transaksi.
+Buka [http://127.0.0.1:3000](http://127.0.0.1:3000). Rust membuat database, tabel, dan seed saat dijalankan pertama kali. Alamat database bawaan adalah `mysql://root:@127.0.0.1:3306/gamehub_db`. Atur `DATABASE_URL` jika username, password, atau port MySQL kamu berbeda. Akun database perlu izin membuat database dan tabel.
 
-| Portal | Fitur |
+## Demo dan akun lokal
+
+- Tombol **Guest / Member / Game Master / Admin** mengalihkan portal demo dengan sekali klik. Key stok bertanda `DEMO-` disediakan untuk mencoba alur redeem. Harga dan promo seed adalah snapshot desain.
+- **Daftar Gratis** membuat akun Member lokal. Dari **Profil**, buat kode pemulihan satu kali untuk dipakai pada layar **Reset Kata Sandi**.
+- Gunakan database terpisah melalui `DATABASE_URL` untuk menjalankan mode akun lokal tanpa role switcher. Jalankan `cargo run -- --live` untuk mode tersebut.
+- Akun staf lokal bisa dibuat dari terminal dengan `cargo run -- user-add admin admin_lokal` atau `cargo run -- user-add gm gm_lokal`. Gunakan `DATABASE_URL` yang sama dengan server yang akan dipakai.
+
+## Python Logic
+
+```bash
+.venv/bin/python python_logic/gamehub_logic.py --json
+```
+
+Di Windows gunakan `.\.venv\Scripts\python.exe` untuk menjalankan perintah serupa. Dari portal **Admin → Python Logic**, pilih akun Member lalu jalankan simulasi. Rust menyimpan hasil JSON ke tabel `logic_sync` melalui `POST /api/internal/sync-logic`. Endpoint `/api/internal/sync-oop` tersedia untuk pemanggil lama. Laporan hanya memuat hasil simulasi. Saldo, stok, dan data key yang asli ditangani oleh transaksi Rust.
+
+## Struktur
+
+| Lokasi | Isi |
 | --- | --- |
-| Guest | Katalog, pencarian, filter platform, promo, dan cek kompatibilitas PC |
-| Member | Survei, saldo, redeem, brankas serial, dan pendaftaran giveaway |
-| Game Master | Publikasi dan approval giveaway, stok serial, serta audit |
-| Admin | Publikasi promo, manajemen survei, dan simulasi lewat Python |
+| `src/main.rs` | Server loopback, route, dan pencatatan trafik lokal |
+| `src/auth.rs` | Cookie session, registrasi, login, dan pemulihan kata sandi |
+| `src/db.rs` | SQLx, inisialisasi schema, seed, dan buku transaksi poin |
+| `src/views/` | Markup, stylesheet, script UI, dan tampilan empat portal |
+| `src/routes/` | Mutasi katalog, survei, redeem, giveaway, wishlist, chat, dan sanksi |
+| `python_logic/` | Model kelas, simulasi polymorphism, serta snapshot MySQL |
 
-## Mode demo
+`cargo check --locked` memeriksa kompilasi. Aplikasi melayani stylesheet dan script dari Rust, serta font dan gambar dari folder `static/`. Build dan runtime tidak memerlukan Node.js. Kunjungan ke toko melalui tautan marketplace memerlukan internet.
 
-```bash
-cargo run -- --demo
-```
+## Data desain
 
-Mode ini memakai `gamehub-demo.db` dan menyediakan switcher empat role. Promo, survei, giveaway, serta serial bawaan merupakan data simulasi. Jalankan salah satu mode pada satu waktu karena keduanya memakai port 3000.
+GameHub menggunakan sampul, tipografi JetBrains Mono dan Silkscreen, serta katalog, harga, dan spesifikasi yang terlihat di frame terkait. Profil Minimum dan Rekomendasi disediakan untuk Cyberpunk 2077, sesuai tabel lengkap pada desain. Data angka contoh analitik ditampilkan di akun demo. Trafik dari aplikasi ini dicatat terpisah di MySQL. Survei dan notifikasi menggunakan alur lokal. Feed marketplace, panggilan balik sponsor, dan push eksternal ditampilkan di desain sebagai konsep.
 
-## Simulasi Python
-
-```bash
-python3 python_oop/gamehub_oop.py --json
-```
-
-Panel **Python OOP** di Admin menjalankan skrip yang sama. Laporan simulasi tersimpan di database tanpa mengubah saldo member.
-
-Pico CSS didistribusikan dengan lisensi MIT yang disertakan di `src/page/pico.rs`. Hak atas gambar sampul game mengikuti pemilik masing-masing.
+Gambar game mengikuti hak pemilik masing-masing. Lisensi font ada di `static/fonts/`. Lisensi Pico CSS ada di `src/views/pico.rs`.

@@ -11,12 +11,12 @@ use axum::{
     Form,
 };
 use serde::Deserialize;
-use sqlx::SqlitePool;
+use sqlx::MySqlPool;
 use uuid::Uuid;
 
 use crate::{
     models::{App, Error, Feedback, Result, Role, User},
-    page::layout::{csrf, heading, page},
+    views::layout::{csrf, heading, page},
 };
 
 const CLEAR_COOKIE: &str = "gamehub_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
@@ -36,12 +36,12 @@ pub async fn current(app: &App, headers: &HeaderMap) -> Result<Option<User>> {
         return Ok(None);
     };
     Ok(sqlx::query_as(
-        "SELECT u.id,u.handle,u.role,u.points FROM sessions s JOIN users u ON u.id=s.user_id
-        WHERE s.token=? AND s.expires_at>unixepoch()
-        AND ((?=1 AND u.password_hash IS NULL) OR (?=0 AND u.password_hash IS NOT NULL))",
+        "SELECT u.id,u.handle,u.role,u.points, u.password_hash IS NULL AS is_demo FROM sessions s JOIN users u ON u.id=s.user_id
+        WHERE s.token=? AND s.expires_at>UNIX_TIMESTAMP()
+        AND NOT EXISTS(SELECT 1 FROM sanctions b WHERE b.user_id=u.id AND b.kind='ban' AND (b.ends_at IS NULL OR b.ends_at>UNIX_TIMESTAMP()))
+        AND (?=1 OR u.password_hash IS NOT NULL)",
     )
     .bind(token.to_string())
-    .bind(app.demo)
     .bind(app.demo)
     .fetch_optional(&app.db)
     .await?)
@@ -135,11 +135,13 @@ async fn replace_session(
     }
     let (cookie, target) = if let Some((id, role)) = user {
         let token = Uuid::new_v4();
-        sqlx::query("INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,unixepoch()+28800)")
-            .bind(token.to_string())
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,UNIX_TIMESTAMP()+28800)",
+        )
+        .bind(token.to_string())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         (
             format!("gamehub_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800"),
             role.home(),
@@ -184,16 +186,6 @@ pub async fn switch(
     replace_session(&app, &headers, Some((id, role))).await
 }
 
-fn live_mode(app: &App) -> Result<()> {
-    if app.demo {
-        Err(Error::missing(
-            "Akun lokal tersedia ketika GameHub dijalankan tanpa --demo.",
-        ))
-    } else {
-        Ok(())
-    }
-}
-
 fn credentials_page(app: &App, registration: bool, error: Option<&str>) -> Html<String> {
     let (url, title, description, autocomplete, link) = if registration {
         (
@@ -209,7 +201,7 @@ fn credentials_page(app: &App, registration: bool, error: Option<&str>) -> Html<
             "Masuk GameHub",
             "Masuk untuk membuka portal akunmu.",
             "current-password",
-            "<a href='/register'>Daftar sebagai Member</a>",
+            "<a href='/register'>Daftar sebagai Member</a> · <a href='/reset-password'>Lupa kata sandi?</a>",
         )
     };
     let limit = if registration { " minlength='12'" } else { "" };
@@ -226,7 +218,6 @@ fn credentials_page(app: &App, registration: bool, error: Option<&str>) -> Html<
 }
 
 async fn account_page(app: App, headers: HeaderMap, registration: bool) -> Result<Response> {
-    live_mode(&app)?;
     if let Some(user) = current(&app, &headers).await? {
         let role = Role::parse(&user.role).ok_or_else(Error::internal)?;
         return Ok(Redirect::to(role.home()).into_response());
@@ -254,7 +245,6 @@ pub async fn login(
     headers: HeaderMap,
     Form(form): Form<Credentials>,
 ) -> Result<Response> {
-    live_mode(&app)?;
     check_csrf(&app, &form.csrf)?;
     let invalid = || {
         (
@@ -270,7 +260,8 @@ pub async fn login(
         return Ok(invalid());
     };
     let account: Option<(i64, String, String)> = sqlx::query_as(
-        "SELECT id,role,password_hash FROM users WHERE handle=? AND password_hash IS NOT NULL",
+        "SELECT id,role,password_hash FROM users u WHERE handle=? AND password_hash IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM sanctions b WHERE b.user_id=u.id AND b.kind='ban' AND (b.ends_at IS NULL OR b.ends_at>UNIX_TIMESTAMP()))",
     )
     .bind(handle)
     .fetch_optional(&app.db)
@@ -302,17 +293,17 @@ pub async fn login(
     replace_session(&app, &headers, Some((id, role))).await
 }
 
-async fn insert_account(db: &SqlitePool, handle: &str, role: Role, hash: &str) -> Result<i64> {
-    sqlx::query_scalar(
-        "INSERT INTO users(handle,role,password_hash) VALUES(?,?,?)
-        ON CONFLICT(handle) DO NOTHING RETURNING id",
-    )
-    .bind(handle)
-    .bind(role.key())
-    .bind(hash)
-    .fetch_optional(db)
-    .await?
-    .ok_or_else(|| Error::conflict("Nama pengguna sudah dipakai."))
+async fn insert_account(db: &MySqlPool, handle: &str, role: Role, hash: &str) -> Result<i64> {
+    let result = sqlx::query("INSERT IGNORE INTO users(handle,role,password_hash) VALUES(?,?,?)")
+        .bind(handle)
+        .bind(role.key())
+        .bind(hash)
+        .execute(db)
+        .await?;
+    if result.rows_affected() != 1 {
+        return Err(Error::conflict("Nama pengguna sudah dipakai."));
+    }
+    i64::try_from(result.last_insert_id()).map_err(|_| Error::internal())
 }
 
 pub async fn register(
@@ -320,7 +311,6 @@ pub async fn register(
     headers: HeaderMap,
     Form(form): Form<Credentials>,
 ) -> Result<Response> {
-    live_mode(&app)?;
     check_csrf(&app, &form.csrf)?;
     let handle = normalize_handle(&form.handle)?;
     validate_password(&form.password)?;
@@ -338,7 +328,7 @@ pub async fn logout(
     replace_session(&app, &headers, None).await
 }
 
-pub async fn add_staff(db: &SqlitePool, role: Role, raw_handle: &str) -> Result<()> {
+pub async fn add_staff(db: &MySqlPool, role: Role, raw_handle: &str) -> Result<()> {
     let handle = normalize_handle(raw_handle)?;
     let password = rpassword::prompt_password("Kata sandi baru: ")
         .map_err(|_| Error::bad("Jalankan perintah dari terminal interaktif."))?;
@@ -354,4 +344,104 @@ pub async fn add_staff(db: &SqlitePool, role: Role, raw_handle: &str) -> Result<
     insert_account(db, &handle, role, &hash).await?;
     println!("Akun {} {} dibuat.", role.label(), handle);
     Ok(())
+}
+
+pub async fn reset_page(State(app): State<App>) -> Html<String> {
+    let content = format!("<article class='auth-panel'>{}<form method='post' action='/reset-password'>{}
+     <label>Nama pengguna<input name='handle' required autocomplete='username'></label>
+     <label>Kode pemulihan<input type='password' name='recovery' required maxlength='64' autocomplete='off'></label>
+     <label>Kata sandi baru<input type='password' name='password' minlength='12' maxlength='128' required autocomplete='new-password'></label>
+     <button>Reset Kata Sandi</button></form><a href='/login'>Kembali ke Login</a></article>",
+     heading("AKUN LOKAL", "Reset Kata Sandi", "Gunakan kode pemulihan dari halaman profil."),csrf(&app));
+    page(
+        &app,
+        None,
+        "/reset-password",
+        "Reset Kata Sandi",
+        Feedback::default(),
+        content,
+    )
+}
+
+pub async fn recovery(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<Token>,
+) -> Result<Html<String>> {
+    check_csrf(&app, &form.csrf)?;
+    let user = current(&app, &headers)
+        .await?
+        .filter(|user| !user.is_demo)
+        .ok_or_else(|| Error::bad("Masuk menggunakan akun lokal untuk membuat kode pemulihan."))?;
+    let code = Uuid::new_v4().simple().to_string();
+    let hash = code.clone();
+    let hash = password_job(&app, move || hash_password(&hash)).await?;
+    sqlx::query("UPDATE users SET reset_hash=? WHERE id=?")
+        .bind(hash)
+        .bind(user.id)
+        .execute(&app.db)
+        .await?;
+    let content=format!("<article class='auth-panel'><h1>Kode Pemulihan</h1>
+      <p>Simpan kode ini untuk reset kata sandi. Kode berlaku satu kali.</p><p><code>{code}</code></p>
+      <a href='/member/profile'>Kembali ke Profil</a></article>");
+    Ok(page(
+        &app,
+        Some(&user),
+        "/account/recovery",
+        "Kode Pemulihan",
+        Feedback::default(),
+        content,
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct ResetForm {
+    csrf: String,
+    handle: String,
+    recovery: String,
+    password: String,
+}
+
+pub async fn reset(State(app): State<App>, Form(form): Form<ResetForm>) -> Result<Html<String>> {
+    check_csrf(&app, &form.csrf)?;
+    validate_password(&form.password)?;
+    let handle = normalize_handle(&form.handle)?;
+    let record: Option<(i64, String)> =
+        sqlx::query_as("SELECT id,reset_hash FROM users WHERE handle=? AND reset_hash IS NOT NULL")
+            .bind(handle)
+            .fetch_optional(&app.db)
+            .await?;
+    let invalid = || Error::bad("Kode pemulihan atau nama pengguna tidak valid.");
+    let (id, old_hash) = record.ok_or_else(invalid)?;
+    let expected = old_hash.clone();
+    let changed = password_job(&app, move || {
+        let hash = PasswordHash::new(&expected).map_err(|_| Error::internal())?;
+        if form.recovery.len() > 64
+            || Argon2::default()
+                .verify_password(form.recovery.as_bytes(), &hash)
+                .is_err()
+        {
+            return Err(invalid());
+        }
+        hash_password(&form.password)
+    })
+    .await?;
+    let mut tx = app.db.begin().await?;
+    let updated =
+        sqlx::query("UPDATE users SET password_hash=?,reset_hash=NULL WHERE id=? AND reset_hash=?")
+            .bind(changed)
+            .bind(id)
+            .bind(old_hash)
+            .execute(&mut *tx)
+            .await?;
+    if updated.rows_affected() != 1 {
+        return Err(invalid());
+    }
+    sqlx::query("DELETE FROM sessions WHERE user_id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(page(&app,None,"/reset-password","Konfirmasi Reset Kata Sandi",Feedback::default(),
+        "<article class='auth-panel'><h1>Kata Sandi Diperbarui</h1><a role='button' href='/login'>Kembali ke Login</a></article>".into()))
 }
