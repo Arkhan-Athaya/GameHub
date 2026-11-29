@@ -1,0 +1,10 @@
+/target/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.venv/
