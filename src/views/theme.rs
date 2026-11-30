@@ -89,9 +89,9 @@ form, fieldset, table { margin-bottom: 0; }
     padding-inline: 0;
 }
 
-@font-face { font-family: "JetBrains Mono"; src: url("/static/fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "JetBrains Mono"; src: url("/static/fonts/jetbrains-mono-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
-@font-face { font-family: Silkscreen; src: url("/static/fonts/silkscreen-400.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/static/fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "JetBrains Mono"; src: url("/static/fonts/jetbrains-mono-700.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: Silkscreen; src: url("/static/fonts/silkscreen-400.woff2") format("woff2"); font-display: block; }
 
 h1, h2, h3, .game-title, .brand { font-family: Silkscreen, ui-monospace, monospace; font-weight: 400; letter-spacing: 0; }
 h1 { font-size: clamp(1.45rem, 3vw, 2.3rem); }
