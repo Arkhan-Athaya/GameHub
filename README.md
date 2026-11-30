@@ -68,6 +68,15 @@ Di Windows gunakan `py -3 setup.py --with-logic`. Dari **Admin → Python Logic*
 
 Untuk menjalankan laporan langsung setelah memasang dependensi, gunakan `.venv/bin/python python_logic/gamehub_logic.py --json` di Linux/macOS atau `.\.venv\Scripts\python.exe python_logic\gamehub_logic.py --json` di Windows.
 
+## Pengaturan akun dan kompatibilitas PC
+
+- Member: buka **Profil → Pengaturan Profil**. Admin dan Game Master: gunakan **Pengaturan Akun** di sidebar.
+- Mode gelap, terang, atau mengikuti sistem; pilih satu dari enam warna aksen. Preferensi, nama tampilan, dan bio disimpan di MySQL per akun. Animasi dapat dinonaktifkan dan mengikuti preferensi reduced motion sistem.
+- Perubahan kata sandi memerlukan kata sandi saat ini. Sesi lain dibatalkan setelah perubahan.
+- Pada detail game, **Cek spesifikasi PC** menjalankan `python_logic/compatibility.py` melalui Rust, dengan hasil per komponen untuk minimum dan rekomendasi. Tidak memerlukan paket Python tambahan.
+- Untuk menambahkan data resmi: **Admin → Kelola Katalog Game → Sunting → Spesifikasi PC**. Isi minimum dan rekomendasi. Data bawaan hanya mencakup Cyberpunk 2077; model CPU/GPU yang tidak tercatat ditandai untuk verifikasi manual, bukan ditebak.
+- Uji mandiri mesin kompatibilitas: `python3 python_logic/compatibility.py --selftest`.
+
 ## Struktur
 
 | Lokasi | Isi |
