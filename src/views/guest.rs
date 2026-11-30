@@ -3,7 +3,7 @@ use std::fmt::Write;
 use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
-    response::Html,
+    response::{Html, IntoResponse, Redirect, Response},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -29,6 +29,15 @@ pub struct Catalog {
 }
 
 pub async fn home(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(filter): Query<Catalog>,
+) -> Result<Response> {
+    if app.full { return Ok(Redirect::to("/marketplace").into_response()); }
+    Ok(catalog_page(app, headers, filter, "/").await?.into_response())
+}
+
+pub async fn local_home(
     State(app): State<App>,
     headers: HeaderMap,
     Query(filter): Query<Catalog>,
