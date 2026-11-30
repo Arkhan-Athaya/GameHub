@@ -113,7 +113,7 @@ pub fn page(
     let role = user
         .and_then(|user| Role::parse(&user.role))
         .unwrap_or(Role::Guest);
-    let staff = path.starts_with("/admin") || path.starts_with("/gm");
+    let staff = path.starts_with("/admin") || path.starts_with("/gm") || (path == "/settings" && matches!(role,Role::Admin|Role::GameMaster));
     let navigation = match (role, staff) {
         (Role::Member, _) => MEMBER,
         (Role::GameMaster, true) => GM,
@@ -171,7 +171,7 @@ pub fn page(
             )
         };
         format!("<div class='staff-layout'><aside class='staff-nav'><div class='staff-brand'>{brand}<span class='staff-label'>{label}</span><span class='tag accent staff-badge'>{badge}</span></div>
-            {nav}<div class='staff-foot'><p>{handle}<br>{qualifier}</p>{}{demo_link}</div></aside>
+            {nav}<div class='staff-foot'><p>{handle}<br>{qualifier}</p><p><a href='/settings'>Pengaturan Akun</a></p>{}{demo_link}</div></aside>
             <main id='main' class='page-content'>{content}</main></div>",logout(app,out))
     } else {
         let nav_end = if role == Role::Member {
@@ -196,9 +196,12 @@ pub fn page(
             <footer class='site-footer'><div class='container section-head'>{footnote}<span class='actions'>{demo_link}{footer_link}</span></div></footer>")
     };
     let title = esc(title);
-    Html(format!("<!doctype html><html lang='id' data-theme='dark'><head><meta charset='utf-8'>
+    let mode = match user.map(|u|u.theme.as_str()) { Some("light") => "light", Some("system") => "system", _ => "dark" };
+    let accent = match user.map(|u|u.accent.as_str()) { Some("violet")=>"violet",Some("green")=>"green",Some("amber")=>"amber",Some("rose")=>"rose",Some("blue")=>"blue",_=>"cyan" };
+    let motion = if user.is_some_and(|u|!u.motion) {"off"} else {"on"};
+    Html(format!("<!doctype html><html lang='id' data-theme='dark' data-mode='{mode}' data-accent='{accent}' data-motion='{motion}'><head><meta charset='utf-8'>
       <meta name='viewport' content='width=device-width,initial-scale=1'>
-      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=4'><script src='/gamehub-ui' defer></script>
+      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=5'><script src='/gamehub-ui' defer></script>
       <title>{title} | GameHub</title></head><body><a class='skip' href='#main'>Lewati ke konten</a>{shell}</body></html>"))
 }
 
@@ -238,6 +241,12 @@ pub async fn script() -> impl axum::response::IntoResponse {
             "text/javascript; charset=utf-8",
         )],
         r#"
+const themeChoice = document.querySelector('[data-theme-choice]');
+const accentChoice = document.querySelector('[data-accent-choice]');
+const motionChoice = document.querySelector('[data-motion-choice]');
+if (themeChoice) themeChoice.addEventListener('change', () => document.documentElement.dataset.mode = themeChoice.value);
+if (accentChoice) accentChoice.addEventListener('change', () => document.documentElement.dataset.accent = accentChoice.value);
+if (motionChoice) motionChoice.addEventListener('change', () => document.documentElement.dataset.motion = motionChoice.checked ? 'on' : 'off');
 const timers = document.querySelectorAll('[data-deadline]');
 function tick() {
   timers.forEach((timer) => {
