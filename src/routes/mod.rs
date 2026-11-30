@@ -35,6 +35,7 @@ pub fn routes() -> Router<App> {
         .route("/api/gm/giveaways/:id/draw", post(draw_giveaway))
         .route("/api/gm/keys", post(add_stock))
         .route("/api/admin/promotions", post(publish))
+        .route("/api/admin/games/:id/specifications", post(save_specifications))
         .route("/api/admin/promotions/with-image", post(publish_with_image))
         .route("/api/admin/accounts/:id/role", post(change_role))
         .route("/api/admin/surveys", post(save_survey))
@@ -884,4 +885,39 @@ async fn notification_preferences(
     sqlx::query("INSERT INTO notification_preferences(user_id,enabled) VALUES(?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled)")
         .bind(user.id).bind(form.enabled).execute(&app.db).await?;
     Ok(Redirect::to("/member/notifications"))
+}
+
+#[derive(Deserialize)]
+struct SpecificationForm {
+    csrf: String,
+    tier: String,
+    os: String,
+    cpu: String,
+    gpu: String,
+    ram: i64,
+    storage: i64,
+    storage_label: String,
+    directx: String,
+}
+
+async fn save_specifications(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>, Form(form): Form<SpecificationForm>) -> Result<Redirect> {
+    auth::check_csrf(&app,&form.csrf)?;
+    let admin = auth::require(&app,&headers,Role::Admin).await?;
+    if !matches!(form.tier.as_str(),"minimum"|"recommended") || !(1..=4096).contains(&form.ram) || !(1..=1000000).contains(&form.storage) {
+        return Err(Error::bad("Tingkat atau kapasitas spesifikasi tidak valid."));
+    }
+    let os=field(&form.os,1,80)?;
+    let cpu=field(&form.cpu,1,100)?;
+    let gpu=field(&form.gpu,1,100)?;
+    let storage_label=field(&form.storage_label,1,64)?;
+    let directx=field(&form.directx,1,12)?;
+    let mut tx=app.db.begin().await?;
+    let exists: Option<i64>=sqlx::query_scalar("SELECT id FROM games WHERE id=? FOR UPDATE").bind(id).fetch_optional(&mut *tx).await?;
+    if exists.is_none() { return Err(Error::missing("Game tidak ditemukan.")); }
+    sqlx::query("INSERT INTO game_specs(game_id,tier,os,cpu,gpu,ram,storage,storage_label,directx)
+        VALUES(?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE os=VALUES(os),cpu=VALUES(cpu),gpu=VALUES(gpu),ram=VALUES(ram),storage=VALUES(storage),storage_label=VALUES(storage_label),directx=VALUES(directx)")
+        .bind(id).bind(&form.tier).bind(os).bind(cpu).bind(gpu).bind(form.ram).bind(form.storage).bind(storage_label).bind(directx).execute(&mut *tx).await?;
+    audit(&mut tx,admin.id,"update_specifications",&format!("game:{id}:{}",form.tier)).await?;
+    tx.commit().await?;
+    Ok(Redirect::to(&format!("/admin/catalog?edit={id}#spec-editor")))
 }
