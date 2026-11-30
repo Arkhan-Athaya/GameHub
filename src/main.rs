@@ -200,11 +200,21 @@ async fn local_only(request: Request, next: Next) -> Response {
                 .into_response();
         }
     }
+    // Cache bundled assets only; account pages and uploaded artwork remain private.
+    let bundled_asset = (request.method() == axum::http::Method::GET
+        || request.method() == axum::http::Method::HEAD)
+        && request.uri().path().starts_with("/static/");
     let mut response = next.run(request).await;
+    let cache = if bundled_asset && (response.status().is_success()
+        || response.status() == StatusCode::NOT_MODIFIED) {
+        "public, max-age=3600"
+    } else {
+        "no-store"
+    };
     let headers = response.headers_mut();
     headers
         .entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("no-store"));
+        .or_insert(HeaderValue::from_static(cache));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
