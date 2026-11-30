@@ -1,6 +1,7 @@
 mod auth;
 mod db;
 mod models;
+mod marketplace;
 mod routes;
 mod views;
 
@@ -65,9 +66,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         auth_slots: Arc::new(Semaphore::new(2)),
         image_slots: Arc::new(Semaphore::new(2)),
     };
+    if !app.demo { tokio::spawn(marketplace::worker(app.clone())); }
     let router = Router::new()
         .route("/", get(views::guest::home))
         .route("/catalog", get(views::guest::catalog))
+        .route("/marketplace", get(marketplace::public_page))
+        .route("/admin/marketplace", get(marketplace::admin_page))
+        .route("/admin/marketplace/sync", post(marketplace::sync_now))
+        .route("/api/member/notifications/unread", get(marketplace::unread))
+        .route("/api/member/notifications/read-all", post(marketplace::read_all))
         .route("/game-gratis", get(views::guest::free))
         .route("/diskon-game", get(views::guest::discounts))
         .route("/bandingkan-harga", get(views::guest::compare))
