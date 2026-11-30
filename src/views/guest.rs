@@ -5,7 +5,7 @@ use axum::{
     http::HeaderMap,
     response::Html,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 use super::layout::{action, artwork, cards, countdown, csrf, esc, heading, page, rupiah};
@@ -230,9 +230,11 @@ pub struct Specs {
     gpu: Option<String>,
     ram: Option<i64>,
     storage: Option<i64>,
+    directx: Option<i64>,
+    ssd: Option<String>,
 }
 
-#[derive(FromRow)]
+#[derive(FromRow, Serialize)]
 struct Spec {
     tier: String,
     os: String,
@@ -242,23 +244,6 @@ struct Spec {
     storage: i64,
     storage_label: String,
     directx: String,
-}
-
-impl Spec {
-    fn matches(&self, input: &Specs, minimum: &Self, recommended: &Self) -> bool {
-        let eq = |user: Option<&str>, required: &str| {
-            user.is_some_and(|value| value.trim().eq_ignore_ascii_case(required))
-        };
-        let at_least = self.tier == "minimum";
-        eq(input.os.as_deref(), &self.os)
-            && (eq(input.cpu.as_deref(), &self.cpu)
-                || (at_least && eq(input.cpu.as_deref(), &recommended.cpu)))
-            && (eq(input.gpu.as_deref(), &self.gpu)
-                || (at_least && eq(input.gpu.as_deref(), &recommended.gpu)))
-            && input.ram.is_some_and(|n| n >= self.ram)
-            && input.storage.is_some_and(|n| n >= self.storage)
-            && (at_least || self.ram >= minimum.ram)
-    }
 }
 
 pub async fn detail(
@@ -276,7 +261,7 @@ pub async fn detail(
     .fetch_all(&app.db)
     .await?;
     let specs = match (data.iter().find(|s| s.tier == "minimum"), data.iter().find(|s| s.tier == "recommended")) {
-        (Some(min), Some(rec)) => specifications(id, min, rec, &input),
+        (Some(min), Some(rec)) => specifications(id, min, rec, &input).await,
         _ => "<section id='kompatibilitas' class='panel'><h2>Spesifikasi PC</h2><p>Spesifikasi PC belum tersedia untuk game ini.</p></section>".into(),
     };
     let store = match game.platform.as_str() {
@@ -371,57 +356,74 @@ fn detail_gallery(cover: &str) -> String {
       </dialog></div>")
 }
 
-fn specifications(id: i64, min: &Spec, rec: &Spec, input: &Specs) -> String {
-    let status = if input.os.is_none() {
-        ""
-    } else if rec.matches(input, min, rec) {
-        "Memenuhi rekomendasi."
-    } else if min.matches(input, min, rec) {
-        "Memenuhi spesifikasi minimum."
-    } else {
-        "Input belum memenuhi profil yang tersedia. Model CPU atau GPU di luar daftar memerlukan verifikasi terpisah."
+async fn compatibility_report(min: &Spec, rec: &Spec, input: &Specs) -> Option<serde_json::Value> {
+    use std::{process::Stdio, time::Duration};
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _permit = SLOTS.try_acquire().ok()?;
+    for value in [&input.os,&input.cpu,&input.gpu].into_iter().flatten() {
+        if value.chars().count()>100 || value.contains('\0') { return None; }
+    }
+    let payload = serde_json::json!({"minimum":min,"recommended":rec,"device":{
+        "os":input.os.as_deref(),"cpu":input.cpu.as_deref(),"gpu":input.gpu.as_deref(),
+        "ram":input.ram,"storage":input.storage,"directx":input.directx,"ssd":input.ssd.as_deref()==Some("yes")
+    }});
+    let interpreter = std::env::var("GAMEHUB_PYTHON").unwrap_or_else(|_| if cfg!(windows) {"python".into()} else {"python3".into()});
+    let mut command = tokio::process::Command::new(interpreter);
+    command.arg(concat!(env!("CARGO_MANIFEST_DIR"),"/python_logic/compatibility.py"))
+        .arg(payload.to_string()).env("PYTHONIOENCODING","utf-8")
+        .stdin(Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(3),command.output()).await.ok()?.ok()?;
+    if !output.status.success() { return None; }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+async fn specifications(id: i64, min: &Spec, rec: &Spec, input: &Specs) -> String {
+    let result = if input.os.is_some() { compatibility_report(min,rec,input).await } else { None };
+    let status = match result.as_ref().and_then(|r|r["status"].as_str()) {
+        Some("recommended") => "Memenuhi profil rekomendasi yang tercatat.",
+        Some("minimum") => "Memenuhi profil minimum yang tercatat.",
+        Some("below") => "Ada komponen di bawah spesifikasi minimum.",
+        Some("unknown") => "Belum dapat dipastikan. Model yang tidak tercatat memerlukan verifikasi manual.",
+        _ if input.os.is_some() => "Python Logic belum tersedia atau sibuk. Coba lagi setelah memeriksa instalasi Python 3.",
+        _ => "",
+    };
+    let mark = |tier: &str, key: &str| -> &'static str {
+        match result.as_ref().and_then(|r|r[tier][key].as_str()) {
+            Some("pass")=>"<span class='spec-pass'>✓ Sesuai</span>",
+            Some("fail")=>"<span class='spec-fail'>− Kurang</span>",
+            Some("unknown")=>"<span class='spec-unknown'>? Verifikasi</span>",
+            _=>"",
+        }
     };
     let rows = [
-        ("OS", esc(&min.os), esc(&rec.os)),
-        ("CPU", esc(&min.cpu), esc(&rec.cpu)),
-        ("RAM", format!("{} GB", min.ram), format!("{} GB", rec.ram)),
-        ("GPU", esc(&min.gpu), esc(&rec.gpu)),
-        ("DirectX", esc(&min.directx), esc(&rec.directx)),
-        (
-            "Penyimpanan",
-            esc(&min.storage_label),
-            esc(&rec.storage_label),
-        ),
-    ]
-    .into_iter()
-    .map(|(name, low, high)| format!("<tr><th>{name}</th><td>{low}</td><td>{high}</td></tr>"))
-    .collect::<String>();
-    let input_select = |name: &str, label: &str, choices: &[&str], selected: &str| {
-        format!(
-            "<label>{label}<select name='{name}' required>{}</select></label>",
-            select_options(choices, selected, "Pilih")
-        )
+        ("os","OS",esc(&min.os),esc(&rec.os)),
+        ("cpu","CPU",esc(&min.cpu),esc(&rec.cpu)),
+        ("ram","RAM",format!("{} GB",min.ram),format!("{} GB",rec.ram)),
+        ("gpu","GPU",esc(&min.gpu),esc(&rec.gpu)),
+        ("directx","DirectX",esc(&min.directx),esc(&rec.directx)),
+        ("storage","Penyimpanan",esc(&min.storage_label),esc(&rec.storage_label)),
+    ].into_iter().map(|(key,name,low,high)|format!("<tr><th>{name}</th><td>{low}<br>{}</td><td>{high}<br>{}</td></tr>",mark("minimum",key),mark("recommended",key))).collect::<String>();
+    let device_field = |name: &str,label: &str,low: &str,high: &str,selected: Option<&str>| {
+        let opts = if low == high { format!("<option value='{}'>",esc(low)) } else {format!("<option value='{}'><option value='{}'>",esc(low),esc(high))};
+        format!("<label>{label}<input name='{name}' list='spec-{name}' maxlength='100' required value='{}' placeholder='Ketik atau pilih model'><datalist id='spec-{name}'>{opts}</datalist></label>",esc(selected.unwrap_or("")))
     };
-    let os = input_select("os", "OS", &[&min.os], input.os.as_deref().unwrap_or(""));
-    let cpu = input_select(
-        "cpu",
-        "Prosesor (CPU)",
-        &[&min.cpu, &rec.cpu],
-        input.cpu.as_deref().unwrap_or(""),
-    );
-    let gpu = input_select(
-        "gpu",
-        "Kartu grafis (GPU)",
-        &[&min.gpu, &rec.gpu],
-        input.gpu.as_deref().unwrap_or(""),
-    );
-    format!("<section id='kompatibilitas' class='panel'><h2>Spesifikasi PC</h2><div class='table-wrap'><table>
-       <thead><tr><th>Komponen</th><th>Minimum</th><th>Rekomendasi</th></tr></thead><tbody>{rows}</tbody></table></div>
+    let os=device_field("os","Sistem operasi",&min.os,&rec.os,input.os.as_deref());
+    let cpu=device_field("cpu","Prosesor (CPU)",&min.cpu,&rec.cpu,input.cpu.as_deref());
+    let gpu=device_field("gpu","Kartu grafis (GPU)",&min.gpu,&rec.gpu,input.gpu.as_deref());
+    let number=|v:Option<i64>|v.map(|n|n.to_string()).unwrap_or_default();
+    let ssd=if input.ssd.as_deref()==Some("yes") {" checked"} else {""};
+    let report = if status.is_empty() {String::new()} else {format!("<div class='notice' role='status'>{status}</div>")};
+    format!("<section id='kompatibilitas' class='panel'><div class='section-head'><h2>Spesifikasi PC</h2><span class='tag'>Python Logic</span></div>
+       <p>Periksa kebutuhan minimum dan rekomendasi. CPU/GPU yang belum dikenal tidak otomatis dianggap gagal atau lolos.</p>
+       <div class='table-wrap'><table><thead><tr><th>Komponen</th><th>Minimum</th><th>Rekomendasi</th></tr></thead><tbody>{rows}</tbody></table></div>
        <h3>Masukkan Spesifikasi PC Kamu</h3><form method='get' action='/games/{id}#kompatibilitas'>
-       <div class='form-grid'>{os}{cpu}{gpu}<label>RAM (GB)<input type='number' min='1' required name='ram' value='{}'></label>
-       <label>Penyimpanan SSD (GB)<input type='number' min='1' required name='storage' value='{}'></label></div>
-       <button>Cek Kompatibilitas</button></form><p role='status'>{status}</p></section>",
-       input.ram.map(|n| n.to_string()).unwrap_or_default(), input.storage.map(|n|n.to_string()).unwrap_or_default())
+       <div class='form-grid'>{os}{cpu}{gpu}<label>RAM (GB)<input type='number' min='1' max='4096' required name='ram' value='{}'></label>
+       <label>Ruang penyimpanan kosong (GB)<input type='number' min='1' max='1000000' required name='storage' value='{}'></label>
+       <label>Versi DirectX yang didukung GPU<input type='number' min='1' max='20' required name='directx' value='{}'></label></div>
+       <label><input type='checkbox' name='ssd' value='yes'{ssd}> Penyimpanan game menggunakan SSD</label>
+       <button>Cek Kompatibilitas</button></form>{report}
+       <p class='subtle'>Hasil berdasarkan data katalog dan input manual, bukan benchmark FPS atau deteksi otomatis. Dukungan driver, fitur GPU dan OS tetap perlu diperiksa.</p></section>",
+       number(input.ram),number(input.storage),number(input.directx))
 }
 
 pub async fn compare(State(app): State<App>, headers: HeaderMap) -> Result<Html<String>> {
@@ -434,7 +436,7 @@ pub async fn compare(State(app): State<App>, headers: HeaderMap) -> Result<Html<
     public(&app, &headers, "/bandingkan-harga", "Perbandingan Harga Steam vs Epic Games",
         format!("{}<div class='table-wrap panel'><table><thead><tr><th>Game</th><th>Harga Steam</th><th>Harga Epic Games</th>
         <th>Harga terendah</th><th>Rekomendasi</th></tr></thead><tbody>{rows}</tbody></table></div>",
-        heading("DISKON / PERBANDINGAN HARGA","Perbandingan Harga Steam vs Epic Games","Bandingkan harga saat ini dengan harga terendah sepanjang masa (Historical Low)."))).await
+        heading("DISKON / PERBANDINGAN HARGA","Perbandingan Harga Steam vs Epic Games","Bandingkan data harga katalog lokal dengan historical low yang tercatat; bukan harga marketplace real-time."))).await
 }
 
 pub async fn calendar(State(app): State<App>, headers: HeaderMap) -> Result<Html<String>> {
