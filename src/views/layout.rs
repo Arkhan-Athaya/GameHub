@@ -137,16 +137,18 @@ pub fn page(
         Some(_) if role != Role::Guest => logout(app, "Keluar"),
         _ => format!("<a class='tag' href='/login'>{}Masuk</a> <a class='tag accent' href='/register'>Daftar Gratis</a>",icon("signin")),
     };
-    let nav = format!(
-        "<nav class='portal-nav' aria-label='Navigasi portal'><ul>{}</ul></nav>",
-        links(navigation, path)
-    );
+    let mut navigation_links=links(navigation,path);
+    if !staff && (app.full || path=="/marketplace") {
+        navigation_links.push_str(&format!("<li><a href='/marketplace'{}>{}Marketplace</a></li>",if path=="/marketplace" {" aria-current='page'"}else{""},icon("catalog")));
+    }
+    let nav = format!("<nav class='portal-nav' aria-label='Navigasi portal'><ul>{navigation_links}</ul></nav>");
     let copy = if role == Role::Member {
         "Cari game atau misi survei..."
     } else {
         "Cari game Steam, Epic, GOG, atau promo gratis..."
     };
-    let search = format!("<form class='nav-search' action='/catalog' method='get' role='search'><input type='search' name='q' maxlength='80' aria-label='Cari game' placeholder='{copy}'><button>Cari</button></form>");
+    let search_path = if app.full || path == "/marketplace" {"/marketplace"} else {"/catalog"};
+    let search = format!("<form class='nav-search' action='{search_path}' method='get' role='search'><input type='search' name='q' maxlength='80' aria-label='Cari game' placeholder='{copy}'><button>Cari</button></form>");
     let content = with_feedback(feedback, content);
     let portal = role.key();
     let shell = if matches!(
@@ -202,7 +204,7 @@ pub fn page(
     let motion = if user.is_some_and(|u|!u.motion) {"off"} else {"on"};
     Html(format!("<!doctype html><html lang='id' data-theme='dark' data-mode='{mode}' data-accent='{accent}' data-motion='{motion}'><head><meta charset='utf-8'>
       <meta name='viewport' content='width=device-width,initial-scale=1'>
-      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=7'><script src='/gamehub-ui' defer></script>
+      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=8'><script src='/gamehub-ui' defer></script>
       <title>{title} | GameHub</title></head><body><a class='skip' href='#main'>Lewati ke konten</a>{shell}</body></html>"))
 }
 
@@ -248,6 +250,10 @@ const motionChoice = document.querySelector('[data-motion-choice]');
 if (themeChoice) themeChoice.addEventListener('change', () => document.documentElement.dataset.mode = themeChoice.value);
 if (accentChoice) accentChoice.addEventListener('change', () => document.documentElement.dataset.accent = accentChoice.value);
 if (motionChoice) motionChoice.addEventListener('change', () => document.documentElement.dataset.motion = motionChoice.checked ? 'on' : 'off');
+document.querySelectorAll('[data-store-cover]').forEach(img=>{
+  img.addEventListener('error',()=>img.remove(),{once:true});
+  if(img.complete && img.naturalWidth===0)img.remove();
+});
 const unread = document.querySelector('[data-unread-count]');
 if (unread) {
   let previous = null;
