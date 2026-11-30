@@ -92,7 +92,7 @@ def install_logic() -> Path:
     return interpreter
 
 
-def main() -> int:
+def main(full: bool = False) -> int:
     parser = argparse.ArgumentParser(description="Jalankan GameHub di http://127.0.0.1:3000.")
     parser.add_argument("--with-logic", action="store_true", help="Pasang PyMySQL untuk panel Python Logic.")
     parser.add_argument("--demo", action="store_true", help="Gunakan database dan portal demo.")
@@ -100,6 +100,8 @@ def main() -> int:
     parser.add_argument("role", nargs="?", choices=("member", "gm", "admin"))
     parser.add_argument("username", nargs="?")
     args = parser.parse_args()
+    if full and args.demo:
+        parser.error('Mode demo tersedia melalui setup.py --demo.')
     if args.command and (not args.role or not args.username or args.demo):
         parser.error("Gunakan: setup.py user-add <member|gm|admin> <username>")
 
@@ -127,7 +129,7 @@ def main() -> int:
                     raise RuntimeError(f"MySQL belum siap di {host}:{port}. Cek log MySQL di XAMPP atau MariaDB.")
                 time.sleep(0.4)
 
-        if args.with_logic and "GAMEHUB_PYTHON" not in env:
+        if (args.with_logic or full) and "GAMEHUB_PYTHON" not in env:
             env["GAMEHUB_PYTHON"] = str(install_logic())
         elif logic_python().is_file():
             env.setdefault("GAMEHUB_PYTHON", str(logic_python()))
@@ -137,6 +139,9 @@ def main() -> int:
             command.extend(["--", "user-add", args.role, args.username])
         elif args.demo:
             command.extend(["--", "--demo"])
+        elif full:
+            command.extend(["--", "--full"])
+        print("GameHub Full · marketplace live" if full else "GameHub Standard · katalog lokal", flush=True)
         return subprocess.run(command, cwd=ROOT, env=env).returncode
     finally:
         if server is not None and server.poll() is None:
