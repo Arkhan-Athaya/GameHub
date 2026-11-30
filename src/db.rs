@@ -288,6 +288,12 @@ CREATE TABLE IF NOT EXISTS marketplace_offers (
     currency VARCHAR(8) NOT NULL, discount INT NOT NULL, ends_at BIGINT NOT NULL,
     seen_at BIGINT NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE, PRIMARY KEY(source,offer_key)
 ) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS marketplace_presentation (
+    source VARCHAR(24) NOT NULL, offer_key VARCHAR(160) NOT NULL,
+    idr BIGINT, original_idr BIGINT, cover VARCHAR(1024) NOT NULL, rate_date VARCHAR(16) NOT NULL,
+    PRIMARY KEY(source,offer_key),
+    FOREIGN KEY(source,offer_key) REFERENCES marketplace_offers(source,offer_key) ON DELETE CASCADE
+) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS marketplace_sync (
     source VARCHAR(24) PRIMARY KEY, attempted_at BIGINT NOT NULL, ok BOOLEAN NOT NULL, message VARCHAR(140) NOT NULL
 ) ENGINE=InnoDB;
