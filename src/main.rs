@@ -25,6 +25,7 @@ use crate::models::{App, Role};
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let demo = args.as_slice() == ["--demo"];
+    let full = args.as_slice() == ["--full"] || args.as_slice() == ["--live"];
     let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
         if demo {
             db::DEMO_DATABASE_URL
@@ -35,7 +36,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     });
     match args.as_slice() {
         [] => {}
-        [flag] if flag == "--live" || flag == "--demo" => {}
+        [flag] if flag == "--live" || flag == "--full" || flag == "--demo" => {}
         [command, role, handle] if command == "user-add" => {
             let role = Role::parse(role)
                 .filter(|role| *role != Role::Guest)
@@ -50,7 +51,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => {
             return Err(io::Error::other(
-                "Penggunaan: gamehub [--demo | --live | user-add <member|gm|admin> <username>]",
+                "Penggunaan: gamehub [--demo | --full | --live | user-add <member|gm|admin> <username>]",
             )
             .into())
         }
@@ -63,12 +64,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         database_url,
         csrf: Uuid::new_v4().to_string(),
         demo,
+        full,
         auth_slots: Arc::new(Semaphore::new(2)),
         image_slots: Arc::new(Semaphore::new(2)),
     };
-    if !app.demo { tokio::spawn(marketplace::worker(app.clone())); }
+    if app.full && !app.demo { tokio::spawn(marketplace::worker(app.clone())); }
     let router = Router::new()
         .route("/", get(views::guest::home))
+        .route("/local", get(views::guest::local_home))
         .route("/catalog", get(views::guest::catalog))
         .route("/marketplace", get(marketplace::public_page))
         .route("/admin/marketplace", get(marketplace::admin_page))
@@ -126,7 +129,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind(address).await?;
     println!(
         "GameHub {} · http://{address}",
-        if demo { "(demo)" } else { "(akun lokal)" }
+        if demo { "(demo)" } else if full { "(Full · marketplace live)" } else { "(Standard · katalog lokal)" }
     );
     axum::serve(listener, router).await?;
     Ok(())
@@ -142,6 +145,8 @@ async fn record_traffic(
         && (matches!(
             path.as_str(),
             "/" | "/catalog"
+                | "/marketplace"
+                | "/local"
                 | "/game-gratis"
                 | "/diskon-game"
                 | "/bandingkan-harga"
@@ -232,7 +237,7 @@ async fn local_only(request: Request, next: Next) -> Response {
         header::REFERRER_POLICY,
         HeaderValue::from_static("same-origin"),
     );
-    let policy = "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    let policy = "default-src 'self'; img-src 'self' data: blob: https://cdn.akamai.steamstatic.com https://cdn.cloudflare.steamstatic.com https://shared.akamai.steamstatic.com https://shared.fastly.steamstatic.com https://shared.cloudflare.steamstatic.com https://cdn.fastly.steamstatic.com https://store.akamai.steamstatic.com https://store.fastly.steamstatic.com https://store.cloudflare.steamstatic.com https://images.gog-statics.com https://cdn1.epicgames.com https://cdn2.unrealengine.com https://cdn1.unrealengine.com; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(policy),
