@@ -282,6 +282,24 @@ CREATE TABLE IF NOT EXISTS notifications (
     body TEXT NOT NULL, created_at BIGINT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id),
     FOREIGN KEY(game_id) REFERENCES games(id)
 ) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS marketplace_offers (
+    source VARCHAR(24) NOT NULL, offer_key VARCHAR(160) NOT NULL, title VARCHAR(140) NOT NULL,
+    url VARCHAR(512) NOT NULL, price VARCHAR(40) NOT NULL, original VARCHAR(40) NOT NULL,
+    currency VARCHAR(8) NOT NULL, discount INT NOT NULL, ends_at BIGINT NOT NULL,
+    seen_at BIGINT NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE, PRIMARY KEY(source,offer_key)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS marketplace_sync (
+    source VARCHAR(24) PRIMARY KEY, attempted_at BIGINT NOT NULL, ok BOOLEAN NOT NULL, message VARCHAR(140) NOT NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS marketplace_events (
+    event_key CHAR(64) PRIMARY KEY, notification_id BIGINT,
+    FOREIGN KEY(notification_id) REFERENCES notifications(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS notification_reads (
+    user_id BIGINT NOT NULL, notification_id BIGINT NOT NULL, PRIMARY KEY(user_id,notification_id),
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY(notification_id) REFERENCES notifications(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS wishlist (
     user_id BIGINT NOT NULL, game_id BIGINT NOT NULL, PRIMARY KEY(user_id,game_id),
     FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(game_id) REFERENCES games(id)
