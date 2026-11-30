@@ -113,9 +113,11 @@ def amount_decimal(raw, currency):
 
 def fx_rates():
     try:
-        data=fetch("https://api.frankfurter.dev/v1/latest",{"base":"IDR"})
-        rates={k:Decimal(str(v)) for k,v in data["rates"].items() if Decimal(str(v))>0}
-        return rates,str(data["date"])
+        data=fetch("https://api.frankfurter.dev/v1/latest",{"base":"USD"})
+        base={k:Decimal(str(v)) for k,v in data["rates"].items() if Decimal(str(v))>0}
+        base["USD"]=Decimal(1)
+        idr=base["IDR"]
+        return {k:v/idr for k,v in base.items()},str(data["date"])
     except Exception:
         return {},""
 
