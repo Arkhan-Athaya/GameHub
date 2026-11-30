@@ -86,6 +86,9 @@ async fn answer(
         return Err(Error::conflict("Survei sudah dijawab."));
     }
     points(&mut tx, user.id, awarded, &title).await?;
+    sqlx::query("INSERT INTO notifications(user_id,title,body,created_at) VALUES(?,?,?,UNIX_TIMESTAMP())")
+        .bind(user.id).bind("Poin survei diterima").bind(format!("{title} · +{awarded} poin"))
+        .execute(&mut *tx).await?;
     audit(
         &mut tx,
         user.id,
@@ -133,6 +136,9 @@ async fn redeem(
     points(&mut tx, user.id, -cost, &format!("Klaim {title}")).await?;
     sqlx::query("UPDATE key_inventory SET owner_id=?,assigned_at=UNIX_TIMESTAMP(),status='CLAIMED' WHERE id=?")
         .bind(user.id).bind(key).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO notifications(user_id,title,body,created_at) VALUES(?,?,?,UNIX_TIMESTAMP())")
+        .bind(user.id).bind("Penukaran berhasil").bind(format!("{title} tersedia di brankas."))
+        .execute(&mut *tx).await?;
     audit(
         &mut tx,
         user.id,
@@ -255,6 +261,9 @@ async fn decide(
             "Pendaftaran sudah diproses atau tidak ditemukan.",
         ));
     }
+    sqlx::query("INSERT INTO notifications(user_id,title,body,created_at)
+        SELECT e.user_id,?,CONCAT(g.title,' · ',?),UNIX_TIMESTAMP() FROM giveaway_entries e JOIN giveaways g ON g.id=e.giveaway_id WHERE e.id=?")
+        .bind(label).bind(label).bind(id).execute(&mut *tx).await?;
     audit(&mut tx, gm.id, label, &format!("Pendaftaran #{id}")).await?;
     tx.commit().await?;
     Ok(Redirect::to("/gm?notice=decision"))
