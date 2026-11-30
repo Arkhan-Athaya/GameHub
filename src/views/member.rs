@@ -385,13 +385,15 @@ pub async fn profile(State(app): State<App>, headers: HeaderMap) -> Result<Html<
     } else {
         format!("<form class='panel' method='post' action='/account/recovery'>{}<button>Buat kode pemulihan</button></form>",csrf(&app))
     };
-    let title = if user.handle == "@rizky_fps" {
+    let title = if !user.display_name.is_empty() {
+        esc(&user.display_name)
+    } else if user.handle == "@rizky_fps" {
         "Rizky Pratama".into()
     } else {
         esc(&user.handle)
     };
     let content = format!(
-        "{}<section class='panel'><h2>Saldo Poin</h2><strong>{} Poin</strong>
+        "{}<section class='panel'><div class='section-head'><div><h2>Profil Gamer</h2><p>{}</p></div><a role='button' class='outline' href='/settings'>Pengaturan Profil</a></div><p><a href='/member/notifications'>Pengaturan Notifikasi</a></p></section><section class='panel'><h2>Saldo Poin</h2><strong>{} Poin</strong>
         <p><a href='/member/vault'>Brankas Key Aktivasi</a></p></section>
         <h2>Riwayat Poin</h2>{}{recovery}",
         heading(
@@ -399,6 +401,7 @@ pub async fn profile(State(app): State<App>, headers: HeaderMap) -> Result<Html<
             &title,
             &format!("{} · Member Aktif", esc(&user.handle))
         ),
+        if user.bio.is_empty() {"Belum ada bio.".to_owned()} else {esc(&user.bio)},
         grouped(user.points),
         table(&["Tanggal", "Aktivitas", "Perubahan"], &rows)
     );
