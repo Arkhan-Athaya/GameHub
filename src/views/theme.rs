@@ -494,4 +494,9 @@ html[data-mode="light"] .spec-fail { color:#a52032; }
  html[data-mode="system"] .spec-pass { color:#176c43; }
  html[data-mode="system"] .spec-fail { color:#a52032; }
 }
+.unread-count { display:inline-flex;align-items:center;justify-content:center;min-width:1.6em;padding:0 4px;border-radius:20px;background:var(--aqua);color:var(--night);font-size:.74rem;font-weight:700; }
+.unread-count[hidden] { display:none; }
+.notification-item.is-unread { border-left:3px solid var(--aqua); }
+.notification-toast { position:fixed;bottom:20px;right:20px;z-index:100;max-width:calc(100vw - 40px);padding:12px 18px;border:1px solid var(--aqua);border-radius:8px;background:var(--panel);box-shadow:0 4px 24px #0004; }
+
 "#;
