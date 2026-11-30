@@ -21,12 +21,15 @@ pub async fn approval(
     let entries: Vec<(i64, String, String, String)> = sqlx::query_as(
         "SELECT e.id,u.handle,g.title,e.status FROM giveaway_entries e
         JOIN users u ON u.id=e.user_id JOIN giveaways g ON g.id=e.giveaway_id
+        WHERE (?=FALSE OR u.password_hash IS NOT NULL)
         ORDER BY (e.status<>'pending'),e.id DESC",
     )
+    .bind(app.full)
     .fetch_all(&app.db)
     .await?;
     let stock: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM key_inventory WHERE owner_id IS NULL")
+        sqlx::query_scalar("SELECT count(*) FROM key_inventory WHERE owner_id IS NULL AND (?=FALSE OR (status='AVAILABLE' AND demo=FALSE))")
+            .bind(app.full)
             .fetch_one(&app.db)
             .await?;
     let mut metrics = String::new();
@@ -188,13 +191,13 @@ pub async fn moderation(State(app): State<App>, headers: HeaderMap) -> Result<Ht
         <button class='outline'>{}</button></form></td></tr>",esc(who),esc(reason),if kind=="mute" {
           "Mute Chat 24 Jam"
         }else{"Banned Permanen"},csrf(&app),if kind=="mute"{"Cabut Mute"}else{"Cabut Ban"})).collect();
-    let giveaway: Option<(i64, String, i64, i64, Option<String>)> = sqlx::query_as(
+    let giveaways: Vec<(i64, String, i64, i64, Option<String>)> = sqlx::query_as(
         "SELECT g.id,g.title,g.closes_at,
          (SELECT COUNT(*) FROM giveaway_entries e JOIN users a ON a.id=e.user_id WHERE e.giveaway_id=g.id AND (a.password_hash IS NULL)=?),
          u.handle FROM giveaways g LEFT JOIN giveaway_winners w ON w.giveaway_id=g.id AND w.demo=?
-         LEFT JOIN users u ON u.id=w.user_id ORDER BY (g.closes_at>UNIX_TIMESTAMP()) DESC,g.id LIMIT 1")
-        .bind(gm.is_demo).bind(gm.is_demo).fetch_optional(&app.db).await?;
-    let giveaway = giveaway.map(|(id, title, end, entries, winner)| {
+         LEFT JOIN users u ON u.id=w.user_id ORDER BY (g.closes_at>UNIX_TIMESTAMP()) DESC,g.id LIMIT ?")
+        .bind(gm.is_demo).bind(gm.is_demo).bind(if app.full {50_i64}else{1_i64}).fetch_all(&app.db).await?;
+    let giveaway: String = giveaways.into_iter().map(|(id, title, end, entries, winner)| {
         let control = if let Some(winner) = winner {
             format!("<span class='tag'>Pemenang: {}</span>",esc(&winner))
         } else {
@@ -202,13 +205,14 @@ pub async fn moderation(State(app): State<App>, headers: HeaderMap) -> Result<Ht
         };
         format!("<div class='giveaway-tile section-head'><div><h3>{}</h3><p>{entries} Peserta · {}</p></div>{control}</div>",
             esc(&title),super::layout::countdown(end))
-    }).unwrap_or_default();
+    }).collect();
     let inventory: Vec<(String, i64)> = sqlx::query_as(
         "SELECT r.title,COUNT(k.id) FROM rewards r LEFT JOIN key_inventory k
-        ON r.id=k.reward_id AND k.status='AVAILABLE' AND k.demo=? WHERE r.id IN (1,3,4)
+        ON r.id=k.reward_id AND k.status='AVAILABLE' AND k.demo=? WHERE (?=TRUE OR r.id IN (1,3,4))
         GROUP BY r.id,r.title ORDER BY r.id",
     )
     .bind(gm.is_demo)
+    .bind(app.full)
     .fetch_all(&app.db)
     .await?;
     let inventory: String = inventory
