@@ -70,7 +70,7 @@ pub async fn promotions(
     Ok(page(
         &app,
         Some(&admin),
-        "/admin",
+        if app.full { "/admin/promotions" } else { "/admin" },
         "Notifikasi Game Gratis",
         feedback,
         content,
