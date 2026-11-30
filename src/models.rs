@@ -65,6 +65,11 @@ pub struct User {
     pub role: String,
     pub points: i64,
     pub is_demo: bool,
+    pub display_name: String,
+    pub bio: String,
+    pub theme: String,
+    pub accent: String,
+    pub motion: bool,
 }
 
 #[derive(FromRow)]
