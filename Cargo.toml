@@ -2,14 +2,17 @@
 name = "gamehub"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.89"
+description = "Portal game PC lokal untuk katalog, promo marketplace, survei, dan redeem game key"
 
 [dependencies]
 argon2 = "0.5"
 rpassword = "7"
-axum = "0.7"
+axum = { version = "0.7", features = ["multipart"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "derive"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql", "chrono", "derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "sync", "time"] }
 tower-http = { version = "0.6", features = ["fs"] }
 uuid = { version = "1", features = ["v4"] }

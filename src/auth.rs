@@ -11,12 +11,12 @@ use axum::{
     Form,
 };
 use serde::Deserialize;
-use sqlx::SqlitePool;
+use sqlx::MySqlPool;
 use uuid::Uuid;
 
 use crate::{
     models::{App, Error, Feedback, Result, Role, User},
-    page::layout::{csrf, heading, page},
+    views::layout::{csrf, heading, page},
 };
 
 const CLEAR_COOKIE: &str = "gamehub_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
@@ -36,12 +36,12 @@ pub async fn current(app: &App, headers: &HeaderMap) -> Result<Option<User>> {
         return Ok(None);
     };
     Ok(sqlx::query_as(
-        "SELECT u.id,u.handle,u.role,u.points FROM sessions s JOIN users u ON u.id=s.user_id
-        WHERE s.token=? AND s.expires_at>unixepoch()
-        AND ((?=1 AND u.password_hash IS NULL) OR (?=0 AND u.password_hash IS NOT NULL))",
+        "SELECT u.id,u.handle,u.role,u.points, u.password_hash IS NULL AS is_demo FROM sessions s JOIN users u ON u.id=s.user_id
+        WHERE s.token=? AND s.expires_at>UNIX_TIMESTAMP()
+        AND NOT EXISTS(SELECT 1 FROM sanctions b WHERE b.user_id=u.id AND b.kind='ban' AND (b.ends_at IS NULL OR b.ends_at>UNIX_TIMESTAMP()))
+        AND (?=1 OR u.password_hash IS NOT NULL)",
     )
     .bind(token.to_string())
-    .bind(app.demo)
     .bind(app.demo)
     .fetch_optional(&app.db)
     .await?)
@@ -135,11 +135,13 @@ async fn replace_session(
     }
     let (cookie, target) = if let Some((id, role)) = user {
         let token = Uuid::new_v4();
-        sqlx::query("INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,unixepoch()+28800)")
-            .bind(token.to_string())
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,UNIX_TIMESTAMP()+28800)",
+        )
+        .bind(token.to_string())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         (
             format!("gamehub_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800"),
             role.home(),
@@ -184,62 +186,138 @@ pub async fn switch(
     replace_session(&app, &headers, Some((id, role))).await
 }
 
-fn live_mode(app: &App) -> Result<()> {
-    if app.demo {
-        Err(Error::missing(
-            "Akun lokal tersedia ketika GameHub dijalankan tanpa --demo.",
-        ))
-    } else {
-        Ok(())
+pub async fn demo_page(State(app): State<App>, headers: HeaderMap) -> Result<Html<String>> {
+    if !app.demo {
+        return Err(Error::missing("Mode demo tidak aktif."));
     }
+    let user = current(&app, &headers).await?;
+    let role = user
+        .as_ref()
+        .and_then(|user| Role::parse(&user.role))
+        .unwrap_or(Role::Guest);
+    let body = format!(
+        "<article class='auth-panel'>{}{}</article>",
+        heading(
+            "GAMEHUB",
+            "Portal Demo",
+            "Pilih portal untuk melihat data contoh dari mockup."
+        ),
+        crate::views::layout::demo_switcher(&app, role)
+    );
+    Ok(page(
+        &app,
+        user.as_ref(),
+        "/demo",
+        "Portal Demo",
+        Feedback::default(),
+        body,
+    ))
 }
 
-fn credentials_page(app: &App, registration: bool, error: Option<&str>) -> Html<String> {
-    let (url, title, description, autocomplete, link) = if registration {
-        (
-            "/register",
-            "Daftar Member",
-            "Buat akun untuk mengumpulkan poin dan menyimpan serial aktivasi.",
-            "new-password",
-            "<a href='/login'>Sudah punya akun? Masuk</a>",
-        )
+fn credentials_page(
+    app: &App,
+    registration: bool,
+    portal: Option<Role>,
+    error: Option<&str>,
+) -> Html<String> {
+    let (url, context, title, description, login_label, submit) = match (registration, portal) {
+        (true, _) => ("/register", "", "Buat akun member", "Simpan game dan gabung komunitas.", "Username", "Daftar dan masuk"),
+        (_, Some(Role::Admin)) => ("/login/admin", "PORTAL SYSTEM ADMIN", "Masuk Administrator",
+            "Akses penuh untuk memantau trafik web, mengelola survei perusahaan sponsor, dan mengatur role akun.",
+            "Username Administrator", "Masuk ke Panel Admin"),
+        (_, Some(Role::GameMaster)) => ("/login/gm", "PORTAL GAME MASTER", "Masuk Game Master (GM)",
+            "Verifikasi klaim poin, moderasi komunitas, dan kelola giveaway.", "ID Game Master", "Masuk ke Panel Game Master"),
+        _ => ("/login", "", "Masuk ke Akun Gamer", "Akses survei perusahaan, klaim poin, dan forum komunitas.", "Username", "Masuk ke Panel User"),
+    };
+    let autocomplete = if registration {
+        "new-password"
     } else {
-        (
-            "/login",
-            "Masuk GameHub",
-            "Masuk untuk membuka portal akunmu.",
-            "current-password",
-            "<a href='/register'>Daftar sebagai Member</a>",
-        )
+        "current-password"
     };
     let limit = if registration { " minlength='12'" } else { "" };
+    let active = |path| {
+        if url == path {
+            " aria-current='page'"
+        } else {
+            ""
+        }
+    };
+    let tabs = if portal.is_none() {
+        format!(
+            "<nav class='auth-tabs' aria-label='Akun member'><a href='/login'{}>Masuk Member</a>
+            <a href='/register'{}>Daftar Akun</a></nav>",
+            active("/login"),
+            active("/register")
+        )
+    } else {
+        String::new()
+    };
+    let alternate = if registration {
+        ""
+    } else if portal.is_some() {
+        "<a href='/login'>Masuk Member</a>"
+    } else {
+        "<span>Bukan akun member?</span> <a href='/login/gm'>Login Game Master</a> <a href='/login/admin'>Admin</a>"
+    };
+    let forgot = if !registration && portal.is_none() {
+        "<a href='/reset-password'>Lupa kata sandi?</a>"
+    } else {
+        ""
+    };
+    let expected = portal
+        .map(|role| format!("<input type='hidden' name='portal' value='{}'>", role.key()))
+        .unwrap_or_default();
     let info = error
         .map(|text| format!("<p class='notice warning' role='alert'>{text}</p>"))
         .unwrap_or_default();
-    let content = format!("<article class='auth-panel'>{} {info}
-        <form method='post' action='{url}'>{}
-          <label>Nama pengguna<input name='handle' required maxlength='25' autocomplete='username' autocapitalize='none' spellcheck='false'></label>
-          <label>Kata sandi<input type='password' name='password' required maxlength='128'{limit} autocomplete='{autocomplete}'></label>
-          <button type='submit'>{title}</button>
-        </form><p>{link}</p></article>", heading("AKUN LOKAL", title, description), csrf(app));
+    let action = if registration { "/register" } else { "/login" };
+    let demo_link = if app.demo {
+        "<a href='/demo'>Portal Demo</a>"
+    } else {
+        ""
+    };
+    let content = format!("<div class='auth-layout'><header class='section-head auth-masthead'><a href='/' class='auth-back'>← Kembali ke beranda</a><a class='brand' href='/'>GAME<strong>HUB</strong></a></header>
+        <article class='auth-panel'>{tabs}{} {info}
+        <form method='post' action='{action}'>{}{expected}
+          <label>{login_label}<input name='handle' required maxlength='25' autocomplete='username' autocapitalize='none' spellcheck='false'></label>
+          <div class='section-head'><label for='login-password'>Kata Sandi</label>{forgot}</div>
+          <input id='login-password' type='password' name='password' required maxlength='128'{limit} autocomplete='{autocomplete}'>
+          <button type='submit'>{submit}</button>
+        </form><footer class='auth-alt'>{alternate} {demo_link}</footer></article></div>",
+        heading(context, title, description), csrf(app));
     page(app, None, url, title, Feedback::default(), content)
 }
 
-async fn account_page(app: App, headers: HeaderMap, registration: bool) -> Result<Response> {
-    live_mode(&app)?;
+async fn account_page(
+    app: App,
+    headers: HeaderMap,
+    registration: bool,
+    portal: Option<Role>,
+) -> Result<Response> {
     if let Some(user) = current(&app, &headers).await? {
         let role = Role::parse(&user.role).ok_or_else(Error::internal)?;
         return Ok(Redirect::to(role.home()).into_response());
     }
-    Ok(credentials_page(&app, registration, None).into_response())
+    Ok(credentials_page(&app, registration, portal, None).into_response())
 }
 
 pub async fn login_page(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
-    account_page(app, headers, false).await
+    account_page(app, headers, false, None).await
+}
+
+pub async fn staff_login_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(portal): Path<String>,
+) -> Result<Response> {
+    let role = Role::parse(&portal)
+        .filter(|role| matches!(role, Role::Admin | Role::GameMaster))
+        .ok_or_else(|| Error::missing("Portal tidak ditemukan."))?;
+    account_page(app, headers, false, Some(role)).await
 }
 
 pub async fn register_page(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
-    account_page(app, headers, true).await
+    account_page(app, headers, true, None).await
 }
 
 #[derive(Deserialize)]
@@ -247,6 +325,7 @@ pub struct Credentials {
     csrf: String,
     handle: String,
     password: String,
+    portal: Option<String>,
 }
 
 pub async fn login(
@@ -254,12 +333,17 @@ pub async fn login(
     headers: HeaderMap,
     Form(form): Form<Credentials>,
 ) -> Result<Response> {
-    live_mode(&app)?;
     check_csrf(&app, &form.csrf)?;
+    let portal = form.portal.as_deref().and_then(Role::parse);
     let invalid = || {
         (
             StatusCode::UNAUTHORIZED,
-            credentials_page(&app, false, Some("Nama pengguna atau kata sandi salah.")),
+            credentials_page(
+                &app,
+                false,
+                portal,
+                Some("Nama pengguna atau kata sandi salah."),
+            ),
         )
             .into_response()
     };
@@ -270,7 +354,8 @@ pub async fn login(
         return Ok(invalid());
     };
     let account: Option<(i64, String, String)> = sqlx::query_as(
-        "SELECT id,role,password_hash FROM users WHERE handle=? AND password_hash IS NOT NULL",
+        "SELECT id,role,password_hash FROM users u WHERE handle=? AND password_hash IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM sanctions b WHERE b.user_id=u.id AND b.kind='ban' AND (b.ends_at IS NULL OR b.ends_at>UNIX_TIMESTAMP()))",
     )
     .bind(handle)
     .fetch_optional(&app.db)
@@ -299,20 +384,23 @@ pub async fn login(
         return Ok(invalid());
     };
     let role = Role::parse(&role).ok_or_else(Error::internal)?;
+    if portal.is_some_and(|expected| role != expected) {
+        return Ok(invalid());
+    }
     replace_session(&app, &headers, Some((id, role))).await
 }
 
-async fn insert_account(db: &SqlitePool, handle: &str, role: Role, hash: &str) -> Result<i64> {
-    sqlx::query_scalar(
-        "INSERT INTO users(handle,role,password_hash) VALUES(?,?,?)
-        ON CONFLICT(handle) DO NOTHING RETURNING id",
-    )
-    .bind(handle)
-    .bind(role.key())
-    .bind(hash)
-    .fetch_optional(db)
-    .await?
-    .ok_or_else(|| Error::conflict("Nama pengguna sudah dipakai."))
+async fn insert_account(db: &MySqlPool, handle: &str, role: Role, hash: &str) -> Result<i64> {
+    let result = sqlx::query("INSERT IGNORE INTO users(handle,role,password_hash) VALUES(?,?,?)")
+        .bind(handle)
+        .bind(role.key())
+        .bind(hash)
+        .execute(db)
+        .await?;
+    if result.rows_affected() != 1 {
+        return Err(Error::conflict("Nama pengguna sudah dipakai."));
+    }
+    i64::try_from(result.last_insert_id()).map_err(|_| Error::internal())
 }
 
 pub async fn register(
@@ -320,7 +408,6 @@ pub async fn register(
     headers: HeaderMap,
     Form(form): Form<Credentials>,
 ) -> Result<Response> {
-    live_mode(&app)?;
     check_csrf(&app, &form.csrf)?;
     let handle = normalize_handle(&form.handle)?;
     validate_password(&form.password)?;
@@ -335,10 +422,22 @@ pub async fn logout(
     Form(form): Form<Token>,
 ) -> Result<Response> {
     check_csrf(&app, &form.csrf)?;
-    replace_session(&app, &headers, None).await
+    let role = current(&app, &headers)
+        .await?
+        .and_then(|user| Role::parse(&user.role));
+    let mut response = replace_session(&app, &headers, None).await?;
+    let target = match role {
+        Some(Role::GameMaster) => "/login/gm",
+        Some(Role::Admin) => "/login/admin",
+        _ => "/",
+    };
+    response
+        .headers_mut()
+        .insert(header::LOCATION, HeaderValue::from_static(target));
+    Ok(response)
 }
 
-pub async fn add_staff(db: &SqlitePool, role: Role, raw_handle: &str) -> Result<()> {
+pub async fn add_account(db: &MySqlPool, role: Role, raw_handle: &str) -> Result<()> {
     let handle = normalize_handle(raw_handle)?;
     let password = rpassword::prompt_password("Kata sandi baru: ")
         .map_err(|_| Error::bad("Jalankan perintah dari terminal interaktif."))?;
@@ -354,4 +453,104 @@ pub async fn add_staff(db: &SqlitePool, role: Role, raw_handle: &str) -> Result<
     insert_account(db, &handle, role, &hash).await?;
     println!("Akun {} {} dibuat.", role.label(), handle);
     Ok(())
+}
+
+pub async fn reset_page(State(app): State<App>) -> Html<String> {
+    let content = format!("<div class='auth-layout'><header class='section-head auth-masthead'><a href='/login' class='auth-back'>← Kembali ke Login</a><a class='brand' href='/'>GAME<strong>HUB</strong></a></header><article class='auth-panel'>{}<form method='post' action='/reset-password'>{}
+     <label>Nama pengguna<input name='handle' required autocomplete='username'></label>
+     <label>Kode pemulihan<input type='password' name='recovery' required maxlength='64' autocomplete='off'></label>
+     <label>Kata sandi baru<input type='password' name='password' minlength='12' maxlength='128' required autocomplete='new-password'></label>
+     <button>Reset Kata Sandi</button></form></article></div>",
+     heading("AKUN LOKAL", "Reset Kata Sandi", "Gunakan kode pemulihan dari halaman profil."),csrf(&app));
+    page(
+        &app,
+        None,
+        "/reset-password",
+        "Reset Kata Sandi",
+        Feedback::default(),
+        content,
+    )
+}
+
+pub async fn recovery(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<Token>,
+) -> Result<Html<String>> {
+    check_csrf(&app, &form.csrf)?;
+    let user = current(&app, &headers)
+        .await?
+        .filter(|user| !user.is_demo)
+        .ok_or_else(|| Error::bad("Masuk menggunakan akun lokal untuk membuat kode pemulihan."))?;
+    let code = Uuid::new_v4().simple().to_string();
+    let hash = code.clone();
+    let hash = password_job(&app, move || hash_password(&hash)).await?;
+    sqlx::query("UPDATE users SET reset_hash=? WHERE id=?")
+        .bind(hash)
+        .bind(user.id)
+        .execute(&app.db)
+        .await?;
+    let content=format!("<article class='auth-panel'><h1>Kode Pemulihan</h1>
+      <p>Simpan kode ini untuk reset kata sandi. Kode berlaku satu kali.</p><p><code>{code}</code></p>
+      <a href='/member/profile'>Kembali ke Profil</a></article>");
+    Ok(page(
+        &app,
+        Some(&user),
+        "/account/recovery",
+        "Kode Pemulihan",
+        Feedback::default(),
+        content,
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct ResetForm {
+    csrf: String,
+    handle: String,
+    recovery: String,
+    password: String,
+}
+
+pub async fn reset(State(app): State<App>, Form(form): Form<ResetForm>) -> Result<Html<String>> {
+    check_csrf(&app, &form.csrf)?;
+    validate_password(&form.password)?;
+    let handle = normalize_handle(&form.handle)?;
+    let record: Option<(i64, String)> =
+        sqlx::query_as("SELECT id,reset_hash FROM users WHERE handle=? AND reset_hash IS NOT NULL")
+            .bind(handle)
+            .fetch_optional(&app.db)
+            .await?;
+    let invalid = || Error::bad("Kode pemulihan atau nama pengguna tidak valid.");
+    let (id, old_hash) = record.ok_or_else(invalid)?;
+    let expected = old_hash.clone();
+    let changed = password_job(&app, move || {
+        let hash = PasswordHash::new(&expected).map_err(|_| Error::internal())?;
+        if form.recovery.len() > 64
+            || Argon2::default()
+                .verify_password(form.recovery.as_bytes(), &hash)
+                .is_err()
+        {
+            return Err(invalid());
+        }
+        hash_password(&form.password)
+    })
+    .await?;
+    let mut tx = app.db.begin().await?;
+    let updated =
+        sqlx::query("UPDATE users SET password_hash=?,reset_hash=NULL WHERE id=? AND reset_hash=?")
+            .bind(changed)
+            .bind(id)
+            .bind(old_hash)
+            .execute(&mut *tx)
+            .await?;
+    if updated.rows_affected() != 1 {
+        return Err(invalid());
+    }
+    sqlx::query("DELETE FROM sessions WHERE user_id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(page(&app,None,"/reset-password","Konfirmasi Reset Kata Sandi",Feedback::default(),
+        "<article class='auth-panel'><h1>Kata Sandi Diperbarui</h1><a role='button' href='/login'>Kembali ke Login</a></article>".into()))
 }

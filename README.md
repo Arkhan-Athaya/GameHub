@@ -1,49 +1,89 @@
 # GameHub
 
-Aplikasi web lokal untuk katalog game PC, survei sponsor, hadiah poin, dan giveaway komunitas. Rust (Axum) merender halaman HTML dan memproses formulir. Pico CSS 2.1.1 disimpan sebagai konstanta Rust dan dilayani dari server lokal. SQLite menyimpan data, sementara Python 3 menjalankan simulasi OOP.
+**GameHub** adalah portal lokal untuk menemukan diskon dan promo game PC, membandingkan harga marketplace, menjalankan survei sponsor, serta menukar poin dengan game key. Axum merender antarmuka dari Rust, SQLx menyimpan data ke MySQL/MariaDB, dan **Python Logic** membaca database yang sama untuk simulasi transaksi.
 
-## Jalankan
+[Desain GameHub di Figma](https://www.figma.com/design/XESNu5XEdi44cNscXwgiqa/GameHub?node-id=2036-2)
 
-Siapkan Rust stable, toolchain C untuk build SQLite, dan Python 3.10 atau lebih baru. Jalankan dari root repo.
+| Portal | Alur utama |
+| --- | --- |
+| **Guest** | Katalog, pencarian, filter genre dan platform, bandingkan harga, kalender, FAQ, dan cek spesifikasi PC |
+| **Member** | Survei, riwayat poin, redeem, brankas key, giveaway, chat, wishlist, notifikasi, dan peringkat |
+| **Game Master** | Kelola giveaway, approve/reject pendaftaran, tambah stok key, audit, moderasi chat, dan sanksi |
+| **Admin** | Kelola katalog, akun, dan survei, terbitkan promo, pantau trafik lokal, dan jalankan Python Logic |
+
+## Jalankan secara lokal
+
+Siapkan **Rust stable (1.89+)**, **Python 3.10+**, dan **XAMPP** atau MySQL/MariaDB lokal. Jalankan dari folder GameHub di branch `main`.
+
+**Linux dan macOS**
 
 ```bash
+python3 setup.py
+```
+
+**Windows PowerShell**
+
+```powershell
+py -3 setup.py
+```
+
+Buka [http://127.0.0.1:3000](http://127.0.0.1:3000). Launcher memakai database yang sudah aktif. Jika MySQL belum berjalan, ia mencoba menyalakan instalasi XAMPP yang ditemukan. Di Linux, ia juga bisa menyalakan layanan MariaDB atau MySQL bawaan distro. Linux dan macOS mungkin meminta kata sandi administrator ketika menyalakan layanan.
+
+Jika XAMPP terpasang di lokasi khusus, atur `XAMPP_HOME` ke folder instalasinya. Di macOS, gunakan folder `xamppfiles`. Alamat koneksi bawaan adalah `mysql://root:@127.0.0.1:3306/gamehub_db`. Jika instalasi kamu memakai port atau login berbeda, atur `DATABASE_URL` sesuai konfigurasi MySQL. GameHub membuat database dan tabel saat pertama dijalankan.
+
+**Jika MySQL sudah aktif**, kamu juga bisa memakai `cargo run`. Di Linux dengan XAMPP standar, perintah manual untuk menyalakan database adalah:
+
+```bash
+sudo /opt/lampp/lampp startmysql
 cargo run
 ```
 
-Buka <http://127.0.0.1:3000> dan klik **Daftar Member**. Aplikasi membuat `gamehub.db` saat pertama dijalankan. Katalog dan daftar hadiah tersedia dari awal. Admin dan Game Master mengisi promo, survei, giveaway, dan stok serial.
+## Akun
 
-## Buat akun staf
-
-Jalankan dari root repo agar perintah memakai database yang sama. Terminal akan meminta dan mengonfirmasi kata sandi secara tersembunyi.
+GameHub memakai login akun biasa saat dijalankan. Buat akun Member lewat **Daftar Gratis** atau buat akun dengan role tertentu dari terminal:
 
 ```bash
-cargo run -- user-add admin admin_lokal
-cargo run -- user-add gm gm_lokal
+python3 setup.py user-add member rizky
+python3 setup.py user-add gm hana
+python3 setup.py user-add admin bima
 ```
 
-Buka menu **Masuk** dengan akun yang dibuat. Registrasi dari web membuat akun Member. Kata sandi minimal 12 karakter dan disimpan sebagai hash Argon2id. GameHub mendengarkan di loopback untuk pemakaian lokal. Cadangkan `gamehub.db` untuk menyimpan akun dan transaksi.
+Di Windows, ganti `python3` dengan `py -3`. Jika MySQL sudah aktif, perintah yang sama bisa dijalankan dengan `cargo run -- user-add <member|gm|admin> <username>`. Terminal meminta kata sandi dan konfirmasinya tanpa menampilkan karakter. Gunakan minimum 12 karakter. Di halaman **Masuk**, tautan **Login Game Master** dan **Admin** membuka layar login masing-masing. Member bisa membuat kode pemulihan di **Profil**.
 
-| Portal | Fitur |
+Untuk melihat data contoh dari desain, jalankan `python3 setup.py --demo`, kemudian buka [Portal Demo](http://127.0.0.1:3000/demo). Mode ini memakai database `gamehub_demo` jika `DATABASE_URL` kosong. Saat mengatur URL sendiri, arahkan demo ke database khusus. Key stok bertanda `DEMO-` tersedia untuk mencoba redeem.
+
+## Gambar promo
+
+Di **Admin → Notifikasi game gratis**, isi detail promo dan pilih **Gambar Promo**. Pilihan JPG, PNG, atau WebP hingga 768 KB langsung tampil di pratinjau. Setelah diterbitkan, GameHub menyimpan gambar di MySQL dan menampilkannya di Beranda, katalog, dan detail game. Pilihan gambar bisa dikosongkan untuk menggunakan sampul yang sudah tersedia.
+
+## Python Logic
+
+Tambahkan `--with-logic` saat menjalankan launcher untuk memasang PyMySQL ke `.venv` dan menyambungkannya ke GameHub.
+
+```bash
+python3 setup.py --with-logic
+```
+
+Di Windows gunakan `py -3 setup.py --with-logic`. Dari **Admin → Python Logic**, pilih akun Member dan jalankan simulasi. Rust menyimpan hasil JSON ke tabel `logic_sync` melalui `POST /api/internal/sync-logic`. Endpoint `/api/internal/sync-oop` tersedia untuk pemanggil lama. Simulasi membaca MySQL dan menghasilkan laporan. Saldo, stok, dan data key yang asli ditangani oleh transaksi Rust.
+
+Untuk menjalankan laporan langsung setelah memasang dependensi, gunakan `.venv/bin/python python_logic/gamehub_logic.py --json` di Linux/macOS atau `.\.venv\Scripts\python.exe python_logic\gamehub_logic.py --json` di Windows.
+
+## Struktur
+
+| Lokasi | Isi |
 | --- | --- |
-| Guest | Katalog, pencarian, filter platform, promo, dan cek kompatibilitas PC |
-| Member | Survei, saldo, redeem, brankas serial, dan pendaftaran giveaway |
-| Game Master | Publikasi dan approval giveaway, stok serial, serta audit |
-| Admin | Publikasi promo, manajemen survei, dan simulasi lewat Python |
+| `setup.py` | Startup database lokal, peluncuran GameHub, dan setup Python Logic opsional |
+| `src/main.rs` | Server loopback, route, dan pencatatan trafik lokal |
+| `src/auth.rs` | Cookie session, registrasi, login, dan pemulihan kata sandi |
+| `src/db.rs` | SQLx, inisialisasi schema, seed, dan buku transaksi poin |
+| `src/views/` | Markup, stylesheet, script UI, dan tampilan empat portal |
+| `src/routes/` | Mutasi katalog, survei, redeem, giveaway, wishlist, chat, dan sanksi |
+| `python_logic/` | Model kelas, simulasi polymorphism, serta snapshot MySQL |
 
-## Mode demo
+`cargo check --locked` memeriksa kompilasi. Aplikasi melayani stylesheet dan script dari Rust, serta font dan gambar dari folder `static/`. Build dan runtime tidak memerlukan Node.js. Kunjungan ke toko melalui tautan marketplace memerlukan internet.
 
-```bash
-cargo run -- --demo
-```
+## Data desain
 
-Mode ini memakai `gamehub-demo.db` dan menyediakan switcher empat role. Promo, survei, giveaway, serta serial bawaan merupakan data simulasi. Jalankan salah satu mode pada satu waktu karena keduanya memakai port 3000.
+GameHub menggunakan sampul, tipografi JetBrains Mono dan Silkscreen, serta katalog, harga, dan spesifikasi yang terlihat di frame terkait. Profil Minimum dan Rekomendasi disediakan untuk Cyberpunk 2077, sesuai tabel lengkap pada desain. Data angka contoh analitik ditampilkan di akun demo. Trafik dari aplikasi ini dicatat terpisah di MySQL. Survei dan notifikasi menggunakan alur lokal. Feed marketplace, panggilan balik sponsor, dan push eksternal ditampilkan di desain sebagai konsep.
 
-## Simulasi Python
-
-```bash
-python3 python_oop/gamehub_oop.py --json
-```
-
-Panel **Python OOP** di Admin menjalankan skrip yang sama. Laporan simulasi tersimpan di database tanpa mengubah saldo member.
-
-Pico CSS didistribusikan dengan lisensi MIT yang disertakan di `src/page/pico.rs`. Hak atas gambar sampul game mengikuti pemilik masing-masing.
+Gambar game mengikuti hak pemilik masing-masing. Lisensi font ada di `static/fonts/`. Lisensi Pico CSS ada di `src/views/pico.rs`.

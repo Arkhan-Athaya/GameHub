@@ -2,13 +2,15 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, MySqlPool};
 
 #[derive(Clone)]
 pub struct App {
-    pub db: SqlitePool,
+    pub db: MySqlPool,
     pub csrf: String,
     pub demo: bool,
+    pub database_url: String,
+    pub image_slots: std::sync::Arc<tokio::sync::Semaphore>,
     pub auth_slots: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
@@ -62,10 +64,12 @@ pub struct User {
     pub handle: String,
     pub role: String,
     pub points: i64,
+    pub is_demo: bool,
 }
 
 #[derive(FromRow)]
 pub struct Game {
+    pub uploaded_art: bool,
     pub id: i64,
     pub title: String,
     pub platform: String,
@@ -73,6 +77,8 @@ pub struct Game {
     pub description: String,
     pub art: String,
     pub price: i64,
+    pub normal_price: Option<i64>,
+    pub promo_label: String,
     pub ram: i64,
     pub vram: i64,
     pub cores: i64,
@@ -118,7 +124,7 @@ impl Error {
 
 impl From<sqlx::Error> for Error {
     fn from(error: sqlx::Error) -> Self {
-        eprintln!("SQLite: {error}");
+        eprintln!("MySQL: {error}");
         Self::internal()
     }
 }
