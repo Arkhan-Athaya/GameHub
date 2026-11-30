@@ -434,7 +434,7 @@ pub async fn compare(State(app): State<App>, headers: HeaderMap) -> Result<Html<
         "<tr><th>{}</th><td>{}</td><td>{}</td><td>{}</td><td><a href='/games/{id}'>{}</a></td></tr>",
         esc(title),esc(steam),esc(epic),esc(historical),esc(label))).collect();
     public(&app, &headers, "/bandingkan-harga", "Perbandingan Harga Steam vs Epic Games",
-        format!("{}<div class='table-wrap panel'><table><thead><tr><th>Game</th><th>Harga Steam</th><th>Harga Epic Games</th>
+        format!("{}<p><a role='button' class='outline' href='/marketplace'>Lihat promo live Steam, Epic, dan GOG</a></p><div class='table-wrap panel'><table><thead><tr><th>Game</th><th>Harga Steam</th><th>Harga Epic Games</th>
         <th>Harga terendah</th><th>Rekomendasi</th></tr></thead><tbody>{rows}</tbody></table></div>",
         heading("DISKON / PERBANDINGAN HARGA","Perbandingan Harga Steam vs Epic Games","Bandingkan data harga katalog lokal dengan historical low yang tercatat; bukan harga marketplace real-time."))).await
 }
