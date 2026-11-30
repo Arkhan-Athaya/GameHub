@@ -67,6 +67,23 @@ const ADMIN: &[(&str, &str, &str)] = &[
     ("/admin/bridge", "Python Logic", "stock"),
 ];
 
+fn full_staff_navigation(role: Role, path: &str) -> String {
+    let groups: &[(&str, &[(&str,&str,&str)])] = if role == Role::Admin {
+        &[
+            ("WORKSPACE",&[("/admin","Ringkasan","home"),("/admin/analytics","Analitik trafik","analytics")]),
+            ("MARKETPLACE",&[("/admin/catalog","Katalog game","catalog"),("/admin/promotions","Publikasi promo","free"),("/admin/marketplace","Integrasi toko","compare")]),
+            ("MANAJEMEN",&[("/admin/accounts","Akun & akses","accounts"),("/admin/surveys","Kampanye survei","sponsor"),("/admin/bridge","Python Logic","stock")]),
+        ]
+    } else {
+        &[
+            ("WORKSPACE",&[("/gm","Ringkasan","home"),("/gm/approval","Antrean approval","approval")]),
+            ("KOMUNITAS",&[("/gm/moderation","Moderasi & giveaway","moderation")]),
+            ("INVENTORI",&[("/gm/stock","Stok game key","stock"),("/gm/audit","Audit aktivitas","approval")]),
+        ]
+    };
+    groups.iter().map(|(label,items)|format!("<div class='ops-nav-group'><span>{label}</span><ul>{}</ul></div>",links(items,path))).collect()
+}
+
 fn links(items: &[(&str, &str, &str)], path: &str) -> String {
     items
         .iter()
@@ -173,9 +190,19 @@ pub fn page(
                 "GM",
             )
         };
-        format!("<div class='staff-layout'><aside class='staff-nav'><div class='staff-brand'>{brand}<span class='staff-label'>{label}</span><span class='tag accent staff-badge'>{badge}</span></div>
+        if app.full {
+            let full_nav=full_staff_navigation(role,path);
+            let display=user.map(|u|if u.display_name.is_empty(){esc(&u.handle)}else{esc(&u.display_name)}).unwrap_or_default();
+            let initial=user.and_then(|u|u.handle.trim_start_matches('@').chars().next()).map(|c|esc(&c.to_uppercase().to_string())).unwrap_or_else(||"G".into());
+            let workspace=if role==Role::Admin {"Store Operations"}else{"Community Operations"};
+            format!("<div class='staff-layout full-staff' data-workspace='{portal}'><aside class='staff-nav ops-sidebar'><div class='ops-brand'>{brand}<span>FULL EDITION / {workspace}</span></div><nav class='portal-nav' aria-label='Navigasi operasional'>{full_nav}</nav>
+                <div class='staff-foot ops-foot'><a href='/marketplace'>Buka storefront ↗</a><a href='/settings'>Pengaturan akun</a><div class='ops-account'><span class='ops-avatar'>{initial}</span><div><strong>{display}</strong><small>{qualifier}</small></div></div>{}</div></aside>
+                <div class='ops-workspace'><header class='ops-topbar'><div><span>{workspace}</span><span class='ops-top-separator'>/</span><strong>{}</strong></div><span class='ops-role'>{badge}</span></header><main id='main' class='page-content'>{content}</main></div></div>",logout(app,"Keluar"),esc(title))
+        } else {
+            format!("<div class='staff-layout'><aside class='staff-nav'><div class='staff-brand'>{brand}<span class='staff-label'>{label}</span><span class='tag accent staff-badge'>{badge}</span></div>
             {nav}<div class='staff-foot'><p>{handle}<br>{qualifier}</p><p><a href='/settings'>Pengaturan Akun</a></p>{}{demo_link}</div></aside>
             <main id='main' class='page-content'>{content}</main></div>",logout(app,out))
+        }
     } else {
         let nav_end = if role == Role::Member {
             user.map(|u| esc(&u.handle)).unwrap_or_default()
@@ -204,7 +231,7 @@ pub fn page(
     let motion = if user.is_some_and(|u|!u.motion) {"off"} else {"on"};
     Html(format!("<!doctype html><html lang='id' data-theme='dark' data-mode='{mode}' data-accent='{accent}' data-motion='{motion}'><head><meta charset='utf-8'>
       <meta name='viewport' content='width=device-width,initial-scale=1'>
-      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=8'><script src='/gamehub-ui' defer></script>
+      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=9'><script src='/gamehub-ui' defer></script>
       <title>{title} | GameHub</title></head><body><a class='skip' href='#main'>Lewati ke konten</a>{shell}</body></html>"))
 }
 
