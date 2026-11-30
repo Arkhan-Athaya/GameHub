@@ -426,15 +426,16 @@ pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result
     .unwrap_or(true);
     let preference = format!("<form class='panel section-head' method='post' action='/api/member/notifications/preferences'>{}
         <span>Notifikasi promo: {}</span><button name='enabled' value='{}'>{}</button></form>",csrf(&app),if enabled {"Aktif"}else{"Nonaktif"},!enabled,if enabled {"Nonaktifkan"}else{"Aktifkan Notifikasi"});
-    let notices: Vec<(String,String,Option<i64>)> = sqlx::query_as(
-       "SELECT title,body,game_id FROM notifications WHERE (user_id IS NULL AND ?) OR user_id=? ORDER BY created_at DESC,id DESC LIMIT 100")
-       .bind(enabled).bind(user.id).fetch_all(&app.db).await?;
+    let notices: Vec<(String,String,Option<i64>,bool)> = sqlx::query_as(
+       "SELECT n.title,n.body,n.game_id, r.notification_id IS NULL FROM notifications n LEFT JOIN notification_reads r ON r.notification_id=n.id AND r.user_id=? WHERE (n.user_id IS NULL AND ?) OR n.user_id=? ORDER BY n.created_at DESC,n.id DESC LIMIT 100")
+       .bind(user.id).bind(enabled).bind(user.id).fetch_all(&app.db).await?;
+    let mark_all = format!("<form class='actions' method='post' action='/api/member/notifications/read-all'>{}<button class='outline'>Tandai semua dibaca</button><a href='/marketplace'>Marketplace Live</a></form>",csrf(&app));
     let notices: String = notices
         .iter()
-        .map(|(title, body, game)| {
+         .map(|(title, body, game, unread)| {
             format!(
-                "<article><h3>{}</h3><p>{}</p>{}</article>",
-                esc(title),
+                "<article class='notification-item{}'><h3>{}</h3><p>{}</p>{}</article>",
+                if *unread {" is-unread"} else {""},esc(title),
                 esc(body),
                 game.map(|id| format!("<a href='/games/{id}'>Lihat game</a>"))
                     .unwrap_or_default()
@@ -442,7 +443,7 @@ pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result
         })
         .collect();
     let content = format!(
-        "{}{preference}<div class='portal-grid'>{}</div>",
+        "{}{preference}{mark_all}<div class='portal-grid'>{}</div>",
         heading(
             "MEMBER / NOTIFIKASI",
             "Pusat Notifikasi",
