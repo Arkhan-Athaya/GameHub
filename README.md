@@ -77,6 +77,16 @@ Untuk menjalankan laporan langsung setelah memasang dependensi, gunakan `.venv/b
 - Untuk menambahkan data resmi: **Admin → Kelola Katalog Game → Sunting → Spesifikasi PC**. Isi minimum dan rekomendasi. Data bawaan hanya mencakup Cyberpunk 2077; model CPU/GPU yang tidak tercatat ditandai untuk verifikasi manual, bukan ditebak.
 - Uji mandiri mesin kompatibilitas: `python3 python_logic/compatibility.py --selftest`.
 
+## Integrasi marketplace dan notifikasi
+
+- Halaman `/marketplace` menampilkan penawaran dari endpoint publik Steam Store, Epic Games Store dan GOG. Akses juga tersedia dari footer dan halaman perbandingan harga.
+- Admin → Integrasi Marketplace menyediakan status tiap sumber dan tombol sinkronisasi manual. Mode akun lokal mencoba sinkronisasi saat server dinyalakan, lalu setiap 15 menit. Mode demo tidak menjalankan sinkronisasi otomatis.
+- Python mengambil data melalui HTTPS tanpa API key atau paket tambahan. Steam menampilkan diskon pilihan, Epic promo gratis aktif, GOG diskon katalog. Data regional Indonesia digunakan; GOG meminta USD. Harga tidak dikonversi.
+- Snapshot live dipisahkan dari katalog manual. Jika sumber gagal, snapshot sebelumnya dipertahankan dan status menunjukkan kegagalan. Endpoint storefront publik dapat berubah dan bukan kontrak API resmi yang dijamin stabil.
+- Member menerima pengumuman promo jika pengaturan promo aktif, serta notifikasi pribadi untuk survei, redeem, dan keputusan GM. Badge dan toast diperbarui tiap 15 detik ketika halaman terlihat; tandai semua dibaca di Pusat Notifikasi.
+- Tidak ada klaim otomatis, login marketplace, email atau push ketika browser ditutup. Server dan internet harus aktif untuk sinkronisasi.
+- Tes koneksi lokal: `python3 python_logic/marketplace.py` (JSON hasil tiap sumber). Periksa juga `cargo check --locked`.
+
 ## Struktur
 
 | Lokasi | Isi |
