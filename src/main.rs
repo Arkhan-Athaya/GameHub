@@ -141,13 +141,15 @@ async fn record_traffic(
         ) || (path.starts_with("/games/") && !path.ends_with("/image")));
     let response = next.run(request).await;
     if track && response.status().is_success() {
-        if let Err(error) = sqlx::query(
-            "INSERT INTO traffic(path,hits) VALUES(?,1) ON DUPLICATE KEY UPDATE hits=hits+1",
-        )
-        .bind(path)
-        .execute(&app.db)
-        .await
-        {
+        let recorded = async {
+            let mut tx = app.db.begin().await?;
+            sqlx::query("INSERT INTO traffic(path,hits) VALUES(?,1) ON DUPLICATE KEY UPDATE hits=hits+1")
+                .bind(path).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO traffic_daily(day,hits) VALUES(DATE(UTC_TIMESTAMP()+INTERVAL 7 HOUR),1) ON DUPLICATE KEY UPDATE hits=hits+1")
+                .execute(&mut *tx).await?;
+            tx.commit().await
+        }.await;
+        if let Err(error) = recorded {
             eprintln!("Trafik: {error}");
         }
     }

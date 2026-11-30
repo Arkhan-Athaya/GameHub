@@ -237,6 +237,25 @@ pub async fn analytics(State(app): State<App>, headers: HeaderMap) -> Result<Htm
             )
         })
         .collect();
+    let daily: Vec<(String, i64)> = sqlx::query_as(
+        "WITH RECURSIVE days(day,n) AS (
+            SELECT DATE(UTC_TIMESTAMP()+INTERVAL 7 HOUR), 0
+            UNION ALL SELECT day-INTERVAL 1 DAY,n+1 FROM days WHERE n<6
+        )
+        SELECT DATE_FORMAT(d.day,'%d/%m'),COALESCE(t.hits,0)
+        FROM days d LEFT JOIN traffic_daily t ON t.day=d.day ORDER BY d.day",
+    ).fetch_all(&app.db).await?;
+    let maximum = daily.iter().map(|(_, hits)| *hits).max().unwrap_or(0).max(1);
+    let bars: String = daily.iter().enumerate().map(|(i,(day,hits))| {
+        let x=24+i*80;
+        let height=(*hits as f64 / maximum as f64 * 132.0).round() as u32;
+        let y=156-height;
+        format!("<g><title>{day}: {hits} pageviews</title><rect x='{x}' y='{y}' width='44' height='{height}' rx='4' fill='#2ce6ea'/><text x='{}' y='178' text-anchor='middle' fill='currentColor'>{day}</text><text x='{}' y='{}' text-anchor='middle' fill='currentColor'>{hits}</text></g>",x+22,x+22,y-5)
+    }).collect();
+    let daily_chart=format!("<section class='panel'><h2>Trafik Harian · 7 Hari Terakhir</h2>
+    <p class='subtle'>Pageviews lokal per hari (WIB)</p>
+    <svg width='100%' height='auto' viewBox='0 0 560 188' role='img' aria-label='Grafik pageviews harian'>
+    <path d='M8 156H552' stroke='#352d54'/>{bars}</svg></section>");
     let fixture = if admin.is_demo {
         let sample = [
             ("Pengunjung Unik", "128.450", "+14.2% minggu ini"),
@@ -278,8 +297,9 @@ pub async fn analytics(State(app): State<App>, headers: HeaderMap) -> Result<Htm
     } else {
         ""
     };
+    let local_open = if admin.is_demo { "" } else { " open" };
     let content = format!(
-        "<div class='analytics-heading'>{}{period}</div>{fixture}<details><summary>Trafik Lokal</summary><div class='metric-grid'>{stats}</div>{}</details>",
+        "<div class='analytics-heading'>{}{period}</div>{fixture}<details{local_open}><summary>Trafik Lokal</summary><div class='metric-grid'>{stats}</div>{daily_chart}{}</details>",
         heading(
             "ADMIN / TRAFIK WEB & ANALITIK",
             "Ringkasan Trafik & Konversi Marketplace",
