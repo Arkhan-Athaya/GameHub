@@ -87,6 +87,15 @@ Untuk menjalankan laporan langsung setelah memasang dependensi, gunakan `.venv/b
 - Storefront memiliki sampul dari CDN toko (jika tersedia), pencarian, filter toko, urutan harga/diskon/nama, dan pagination 12 penawaran. Harga besar disingkat, angka lengkap ada pada tooltip.
 - Uji konversi: `python3 python_logic/marketplace.py --selftest`. Uji Rust: `cargo test --locked`.
 
+## Panel staf per edisi
+
+Standard dan demo mempertahankan shell dan alur panel yang ada (berbasis mockup Figma). Full menggunakan sidebar operasional berkelompok, tipografi sistem, dan dashboard baru dengan data database lokal.
+
+- Admin Full: `/admin` membuka ringkasan akun, katalog, promo, survei, trafik tujuh hari, status sinkronisasi terakhir, dan audit. Publikasi promo pindah ke `/admin/promotions`; analitik tetap di `/admin/analytics`.
+- GM Full: `/gm` membuka ringkasan antrean, laporan chat, stok key, giveaway, sanksi, dan klaim. Antrean keputusan ada di `/gm/approval`; moderasi, inventori, dan audit tetap tersedia.
+- Standard tetap menggunakan `/admin` untuk publikasi promo dan `/gm` untuk approval. Tidak ada perubahan skema database untuk dashboard ini.
+- Seluruh angka Full berasal dari query MySQL, bukan statistik contoh. Trafik adalah pageviews lokal, bukan pengunjung unik atau transaksi marketplace.
+
 ## Integrasi marketplace dan notifikasi
 
 - Halaman `/marketplace` menampilkan penawaran dari endpoint publik Steam Store, Epic Games Store dan GOG. Akses juga tersedia dari footer dan halaman perbandingan harga.
