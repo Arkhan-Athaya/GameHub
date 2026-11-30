@@ -9,6 +9,7 @@ pub struct App {
     pub db: MySqlPool,
     pub csrf: String,
     pub demo: bool,
+    pub full: bool,
     pub database_url: String,
     pub image_slots: std::sync::Arc<tokio::sync::Semaphore>,
     pub auth_slots: std::sync::Arc<tokio::sync::Semaphore>,
