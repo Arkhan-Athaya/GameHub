@@ -374,4 +374,65 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .chat-compose input { margin:0; min-width:0; }
 .chat-compose button { flex:none; }
 @media(max-width:750px) { .chat-grid { grid-template-columns:1fr; } .chat-heading { flex-wrap:wrap; } }
+/* Shared UI stability: preserve mockup geometry while preventing layout shifts. */
+[data-theme="dark"] {
+    --pico-font-family-monospace: "JetBrains Mono", ui-monospace, monospace;
+    --pico-transition: 0.12s ease-out;
+}
+html { scrollbar-gutter: stable; }
+@supports not (scrollbar-gutter: stable) {
+    html { overflow-y: scroll; }
+}
+body { background: var(--night); }
+:where(button, input, select, textarea, code, pre, kbd, samp) {
+    font-family: var(--pico-font-family);
+}
+:where(.metric strong, .game-price, .price-line, .session .tag, .countdown, td) {
+    font-variant-numeric: tabular-nums;
+}
+.countdown { display: inline-block; min-inline-size: 17ch; }
+.site-bar > .brand, .site-bar > .session { flex-shrink: 0; }
+.nav-search, .nav-search input[type="search"] { min-width: 0; }
+.site-header .portal-nav a[aria-current="page"] {
+    box-shadow: inset 0 -2px var(--aqua);
+}
+.site-header .portal-nav a { white-space: nowrap; }
+.nav-icon { flex: 0 0 auto; }
+.section-head > *, .actions > *, .form-grid > *, .split > *, .dashboard-row > * {
+    min-width: 0;
+}
+.table-wrap, .table-scroll { max-width: 100%; }
+.table-wrap, .table-scroll, .chat-feed { scrollbar-gutter: stable; }
+.catalog .game-card { display: flex; flex-direction: column; }
+.catalog .card-info { display: flex; flex: 1; flex-direction: column; }
+.catalog .card-info .section-head { margin-top: auto; padding-top: 14px; flex-wrap: wrap; }
+.catalog .game-title { overflow-wrap: anywhere; }
+.chat-feed {
+    height: clamp(240px, 45vh, 440px);
+}
+.chat-compose { flex-wrap: nowrap; }
+.chat-compose input { flex: 1; }
+@media (min-width: 801px) {
+    .nav-search { flex: 1 1 448px; }
+    .staff-nav {
+        position: sticky;
+        top: 0;
+        align-self: start;
+        height: 100vh;
+        height: 100dvh;
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+    }
+}
+@media (max-width: 800px) {
+    .site-bar > .session { flex-shrink: 1; flex-wrap: wrap; white-space: normal; }
+    .nav-search { max-width: none; }
+    .site-header[data-portal="member"] .nav-search { max-width: none; }
+    .staff-layout .page-content { min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    [data-theme="dark"] { --pico-transition: 0s; }
+    *, *::before, *::after { scroll-behavior: auto !important; }
+}
+
 "#;
