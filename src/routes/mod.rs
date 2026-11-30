@@ -224,7 +224,7 @@ async fn create_giveaway(
     }
     audit(&mut tx, gm.id, "Terbitkan giveaway", title).await?;
     tx.commit().await?;
-    Ok(Redirect::to("/gm?notice=giveaway"))
+    Ok(Redirect::to(if app.full {"/gm/approval?notice=giveaway"}else{"/gm?notice=giveaway"}))
 }
 
 #[derive(Deserialize)]
@@ -266,7 +266,7 @@ async fn decide(
         .bind(label).bind(label).bind(id).execute(&mut *tx).await?;
     audit(&mut tx, gm.id, label, &format!("Pendaftaran #{id}")).await?;
     tx.commit().await?;
-    Ok(Redirect::to("/gm?notice=decision"))
+    Ok(Redirect::to(if app.full {"/gm/approval?notice=decision"}else{"/gm?notice=decision"}))
 }
 
 async fn draw_giveaway(
@@ -661,7 +661,7 @@ async fn publish_promo(
     .await?;
     audit(&mut tx, admin.id, "Broadcast promo", title).await?;
     tx.commit().await?;
-    Ok(Redirect::to("/admin?notice=promo"))
+    Ok(Redirect::to(if app.full {"/admin/promotions?notice=promo"}else{"/admin?notice=promo"}))
 }
 
 #[derive(Deserialize)]
