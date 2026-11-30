@@ -486,4 +486,12 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
  html[data-motion] *, html[data-motion] *::before, html[data-motion] *::after { animation:none !important; transition:none !important; }
 }
 
+.spec-pass,.spec-fail,.spec-unknown { display:inline-block;font-size:.82rem;font-weight:700; }
+.spec-pass { color:#61d993; } .spec-fail { color:#ff9b9b; } .spec-unknown { color:var(--quiet); }
+html[data-mode="light"] .spec-pass { color:#176c43; }
+html[data-mode="light"] .spec-fail { color:#a52032; }
+@media(prefers-color-scheme:light) {
+ html[data-mode="system"] .spec-pass { color:#176c43; }
+ html[data-mode="system"] .spec-fail { color:#a52032; }
+}
 "#;
