@@ -60,6 +60,7 @@ async fn remove_wishlist(
 struct Message {
     csrf: String,
     body: String,
+    channel: Option<String>,
 }
 
 async fn send(
@@ -70,29 +71,48 @@ async fn send(
     auth::check_csrf(&app, &form.csrf)?;
     let user = auth::require(&app, &headers, Role::Member).await?;
     let message = field(&form.body, 1, 500)?;
+    let channel = form.channel.as_deref().unwrap_or("umum");
+    if !crate::views::member::CHANNELS.contains(&channel) {
+        return Err(Error::bad("Channel tidak valid."));
+    }
+    let mut tx = app.db.begin().await?;
     let changed=sqlx::query("INSERT INTO chat(user_id,body,created_at)
         SELECT ?,?,UNIX_TIMESTAMP() WHERE NOT EXISTS
         (SELECT 1 FROM sanctions WHERE user_id=? AND (ends_at IS NULL OR ends_at>UNIX_TIMESTAMP()))")
-        .bind(user.id).bind(message).bind(user.id).execute(&app.db).await?;
+        .bind(user.id).bind(message).bind(user.id).execute(&mut *tx).await?;
     if changed.rows_affected() != 1 {
         return Err(Error::conflict("Akun sedang terkena sanksi chat."));
     }
-    Ok(Redirect::to("/member/chat"))
+    sqlx::query("INSERT INTO chat_channels(chat_id,channel) VALUES(?,?)")
+        .bind(changed.last_insert_id())
+        .bind(channel)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Redirect::to(&format!("/member/chat?channel={channel}")))
+}
+
+#[derive(Deserialize)]
+struct Report {
+    csrf: String,
+    channel: Option<String>,
 }
 
 async fn report(
     State(app): State<App>,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    Form(form): Form<Token>,
+    Form(form): Form<Report>,
 ) -> Result<Redirect> {
     auth::check_csrf(&app, &form.csrf)?;
-    auth::require(&app, &headers, Role::Member).await?;
-    sqlx::query("UPDATE chat SET reported=TRUE WHERE id=? AND NOT hidden")
-        .bind(id)
-        .execute(&app.db)
-        .await?;
-    Ok(Redirect::to("/member/chat"))
+    let user = auth::require(&app, &headers, Role::Member).await?;
+    let channel = form.channel.as_deref().unwrap_or("umum");
+    if !crate::views::member::CHANNELS.contains(&channel) {
+        return Err(Error::bad("Channel tidak valid."));
+    }
+    sqlx::query("UPDATE chat c JOIN users u ON c.user_id=u.id SET c.reported=TRUE WHERE c.id=? AND NOT c.hidden AND (u.password_hash IS NULL)=?")
+        .bind(id).bind(user.is_demo).execute(&app.db).await?;
+    Ok(Redirect::to(&format!("/member/chat?channel={channel}")))
 }
 
 #[derive(Deserialize)]

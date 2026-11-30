@@ -414,9 +414,18 @@ pub async fn profile(State(app): State<App>, headers: HeaderMap) -> Result<Html<
 
 pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result<Html<String>> {
     let user = auth::require(&app, &headers, Role::Member).await?;
+    let enabled = sqlx::query_scalar::<_, bool>(
+        "SELECT enabled FROM notification_preferences WHERE user_id=?",
+    )
+    .bind(user.id)
+    .fetch_optional(&app.db)
+    .await?
+    .unwrap_or(true);
+    let preference = format!("<form class='panel section-head' method='post' action='/api/member/notifications/preferences'>{}
+        <span>Notifikasi promo: {}</span><button name='enabled' value='{}'>{}</button></form>",csrf(&app),if enabled {"Aktif"}else{"Nonaktif"},!enabled,if enabled {"Nonaktifkan"}else{"Aktifkan Notifikasi"});
     let notices: Vec<(String,String,Option<i64>)> = sqlx::query_as(
-       "SELECT title,body,game_id FROM notifications WHERE user_id IS NULL OR user_id=? ORDER BY created_at DESC,id DESC LIMIT 100")
-       .bind(user.id).fetch_all(&app.db).await?;
+       "SELECT title,body,game_id FROM notifications WHERE (user_id IS NULL AND ?) OR user_id=? ORDER BY created_at DESC,id DESC LIMIT 100")
+       .bind(enabled).bind(user.id).fetch_all(&app.db).await?;
     let notices: String = notices
         .iter()
         .map(|(title, body, game)| {
@@ -430,7 +439,7 @@ pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result
         })
         .collect();
     let content = format!(
-        "{}<div class='portal-grid'>{}</div>",
+        "{}{preference}<div class='portal-grid'>{}</div>",
         heading(
             "MEMBER / NOTIFIKASI",
             "Pusat Notifikasi",
@@ -452,16 +461,57 @@ pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result
     ))
 }
 
-pub async fn chat(State(app): State<App>, headers: HeaderMap) -> Result<Html<String>> {
+pub const CHANNELS: [&str; 4] = ["umum", "cari-mabar", "diskon-hunter", "bantuan-mission"];
+
+#[derive(serde::Deserialize)]
+pub struct ChatQuery {
+    channel: Option<String>,
+}
+
+pub async fn chat(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<ChatQuery>,
+) -> Result<Html<String>> {
     let user = auth::require(&app, &headers, Role::Member).await?;
-    let messages: Vec<(i64,String,String)> = sqlx::query_as(
-       "SELECT c.id,u.handle,c.body FROM chat c JOIN users u ON u.id=c.user_id WHERE NOT c.hidden ORDER BY c.id DESC LIMIT 50")
-       .fetch_all(&app.db).await?;
-    let messages: String=messages.iter().rev().map(|(id,handle,body)|format!("<tr><th>{}</th><td>{}</td><td>
-        <form method='post' action='/api/member/chat/{id}/report'>{}<button class='outline'>Laporkan</button></form></td></tr>",esc(handle),esc(body),csrf(&app))).collect();
-    let content=format!("{}{}<form class='panel' method='post' action='/api/member/chat'>{}
-        <label>Pesan<textarea name='body' required maxlength='500'></textarea></label><button>Kirim</button></form>",
-        heading("MEMBER / KOMUNITAS","Komunitas Chat",""),table(&["Member","Pesan","Aksi"],&messages),csrf(&app));
+    let channel = query.channel.as_deref().unwrap_or("umum");
+    if !CHANNELS.contains(&channel) {
+        return Err(crate::models::Error::missing("Channel tidak ditemukan."));
+    }
+    sqlx::query("INSERT INTO chat_presence(user_id,seen_at) VALUES(?,UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE seen_at=VALUES(seen_at)")
+        .bind(user.id).execute(&app.db).await?;
+    let online: Vec<(String,String)> = sqlx::query_as("SELECT u.handle,u.role FROM chat_presence p JOIN users u ON u.id=p.user_id WHERE p.seen_at>UNIX_TIMESTAMP()-30 AND (u.password_hash IS NULL)=? ORDER BY u.handle")
+        .bind(user.is_demo).fetch_all(&app.db).await?;
+    let present: String = online
+        .iter()
+        .map(|(name, role)| {
+            format!(
+                "<p class='section-head'>{}<small>{}</small></p>",
+                esc(name),
+                if role == "gm" { "GM" } else { "Aktif" }
+            )
+        })
+        .collect();
+    let channels: String = CHANNELS
+        .iter()
+        .map(|name| {
+            format!(
+                "<a class='filter-link{}' href='/member/chat?channel={name}'># {name}</a>",
+                if *name == channel { " is-active" } else { "" }
+            )
+        })
+        .collect();
+    let messages: Vec<(i64,String,String,String,String)> = sqlx::query_as(
+       "SELECT c.id,u.handle,c.body,u.role,DATE_FORMAT(FROM_UNIXTIME(c.created_at+25200),'%H:%i') FROM chat c JOIN users u ON u.id=c.user_id LEFT JOIN chat_channels r ON r.chat_id=c.id WHERE NOT c.hidden AND (u.password_hash IS NULL)=? AND COALESCE(r.channel,'umum')=? ORDER BY c.id DESC LIMIT 50")
+       .bind(user.is_demo).bind(channel).fetch_all(&app.db).await?;
+    let feed: String=messages.iter().rev().map(|(id,handle,body,role,time)|format!("<div class='chat-message'><div class='section-head'><small>{} {} · {} WIB</small>
+        <form method='post' action='/api/member/chat/{id}/report'>{}<input type='hidden' name='channel' value='{channel}'><button class='outline'>Laporkan</button></form></div><p>{}</p></div>",esc(handle),if role=="gm"{"GM"}else{""},esc(time),csrf(&app),esc(body))).collect();
+    let content=format!("<div class='section-head chat-heading'>{}<nav><a href='/member/giveaways'>Forum &amp; Giveaway</a> · <a href='/member/chat'>Komunitas Chat</a></nav></div>
+    <div class='chat-grid'><aside class='panel chat-sidebar'><p class='eyebrow'>CHANNEL KOMUNITAS</p>{channels}<hr><div data-chat-presence><p class='eyebrow'>ONLINE SEKARANG</p>{present}</div><hr><small>Hindari spam dan tautan berbahaya. GM dapat membatasi akses chat.</small></aside>
+    <section class='panel chat-room'><header class='section-head'><strong>#{channel}</strong><small>Obrolan santai seputar game PC, misi, dan giveaway</small><span class='tag' data-chat-count>{} Member Online</span></header>
+    <div class='chat-feed' data-chat-feed aria-live='polite'>{}</div><form class='chat-compose' method='post' action='/api/member/chat'>{}
+    <input type='hidden' name='channel' value='{channel}'><input name='body' required maxlength='500' aria-label='Pesan' placeholder='Ketik pesan ke #{channel} sebagai {}...'><button>Kirim Pesan</button></form></section></div>",
+    heading("MEMBER / KOMUNITAS CHAT","Ruang Chat Komunitas Gamer",""),online.len(),if feed.is_empty(){"<p>Belum ada pesan di channel ini.</p>"}else{&feed},csrf(&app),esc(&user.handle));
     Ok(page(
         &app,
         Some(&user),

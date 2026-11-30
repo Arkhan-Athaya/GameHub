@@ -22,6 +22,10 @@ use crate::{
 pub fn routes() -> Router<App> {
     Router::new()
         .merge(community::routes())
+        .route(
+            "/api/member/notifications/preferences",
+            post(notification_preferences),
+        )
         .route("/api/member/surveys/:id", post(answer))
         .route("/api/member/redeem/:id", post(redeem))
         .route("/api/member/rewards/:id", post(redeem))
@@ -376,6 +380,8 @@ struct Promo {
     #[serde(default)]
     catalog_only: bool,
     game_id: Option<i64>,
+    store_url: Option<String>,
+    discount_price: Option<i64>,
 }
 
 async fn publish(
@@ -426,7 +432,16 @@ async fn publish_with_image(
             "price" | "ram" | "vram" | "cores" | "storage" | "days" => {
                 Value::from(value.parse::<i64>().map_err(|_| invalid_form())?)
             }
-            "csrf" | "title" | "platform" | "genre" | "description" => Value::from(value),
+            "discount_price" => {
+                if value.trim().is_empty() {
+                    Value::Null
+                } else {
+                    Value::from(value.parse::<i64>().map_err(|_| invalid_form())?)
+                }
+            }
+            "csrf" | "title" | "platform" | "genre" | "description" | "store_url" => {
+                Value::from(value)
+            }
             _ => return Err(invalid_form()),
         };
         values.insert(key, value);
@@ -516,6 +531,31 @@ async fn publish_promo(
             "Platform, durasi, harga, atau spesifikasi promo tidak valid.",
         ));
     }
+    let store = form
+        .store_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty());
+    if let Some(url) = store {
+        let uri = url
+            .parse::<axum::http::Uri>()
+            .map_err(|_| Error::bad("Masukkan URL HTTPS yang valid."))?;
+        if url.len() > 2048
+            || uri.scheme_str() != Some("https")
+            || uri.authority().is_none_or(|v| v.as_str().contains('@'))
+            || url.contains('\\')
+        {
+            return Err(Error::bad("Masukkan URL HTTPS yang valid."));
+        }
+    }
+    if form
+        .discount_price
+        .is_some_and(|price| price <= 0 || price >= form.price)
+    {
+        return Err(Error::bad(
+            "Harga diskon harus lebih kecil dari harga reguler dan lebih dari nol.",
+        ));
+    }
     let mut tx = app.db.begin().await?;
     if let Some(id) = form.game_id.filter(|_| form.catalog_only) {
         let updated = sqlx::query("UPDATE games SET title=?,platform=?,genre=?,description=?,price=?,ram=?,vram=?,cores=?,storage=? WHERE id=?")
@@ -567,18 +607,46 @@ async fn publish_promo(
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO promotions(game_id,expires_at,author_id,published_at) VALUES (?,UNIX_TIMESTAMP()+?,?,UNIX_TIMESTAMP())")
-        .bind(id)
-        .bind(form.days * 86_400)
-        .bind(admin.id)
-        .execute(&mut *tx)
-        .await?;
+    if let Some(url) = store {
+        sqlx::query("INSERT INTO game_links(game_id,url) VALUES(?,?) ON DUPLICATE KEY UPDATE url=VALUES(url)")
+            .bind(id).bind(url).execute(&mut *tx).await?;
+    }
+    if let Some(price) = form.discount_price {
+        sqlx::query("INSERT INTO game_discount_deadlines(game_id,ends_at) VALUES(?,UNIX_TIMESTAMP()+?) ON DUPLICATE KEY UPDATE ends_at=VALUES(ends_at)")
+            .bind(id).bind(form.days*86400).execute(&mut *tx).await?;
+        let label = format!("-{}%", (form.price - price) * 100 / form.price);
+        sqlx::query("UPDATE games SET price=?,normal_price=?,promo_label=? WHERE id=?")
+            .bind(price)
+            .bind(form.price)
+            .bind(label)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("UPDATE games SET normal_price=?,promo_label='Normal' WHERE id=?")
+            .bind(form.price)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO promotions(game_id,expires_at,author_id,published_at) VALUES (?,UNIX_TIMESTAMP()+?,?,UNIX_TIMESTAMP())")
+            .bind(id).bind(form.days * 86_400).bind(admin.id).execute(&mut *tx).await?;
+    }
+    let label = if form.discount_price.is_some() {
+        "Info diskon game"
+    } else {
+        "Info game gratis"
+    };
+    let description = if form.discount_price.is_some() {
+        format!("{title} sedang diskon di {}.", form.platform)
+    } else {
+        format!("{title} sedang gratis di {}.", form.platform)
+    };
     sqlx::query(
         "INSERT INTO notifications(game_id,title,body,created_at) VALUES(?,?,?,UNIX_TIMESTAMP())",
     )
     .bind(id)
-    .bind("Info game gratis")
-    .bind(format!("{title} sedang gratis di {}.", form.platform))
+    .bind(label)
+    .bind(description)
     .execute(&mut *tx)
     .await?;
     audit(&mut tx, admin.id, "Broadcast promo", title).await?;
@@ -798,4 +866,22 @@ async fn change_role(
     }
     tx.commit().await?;
     Ok(Redirect::to("/admin/accounts"))
+}
+
+#[derive(Deserialize)]
+struct NotificationPreference {
+    csrf: String,
+    enabled: bool,
+}
+
+async fn notification_preferences(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<NotificationPreference>,
+) -> Result<Redirect> {
+    auth::check_csrf(&app, &form.csrf)?;
+    let user = auth::require(&app, &headers, Role::Member).await?;
+    sqlx::query("INSERT INTO notification_preferences(user_id,enabled) VALUES(?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled)")
+        .bind(user.id).bind(form.enabled).execute(&app.db).await?;
+    Ok(Redirect::to("/member/notifications"))
 }

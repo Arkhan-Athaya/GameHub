@@ -105,9 +105,11 @@ async fn initialize(db: &mut MySqlConnection, demo: bool) -> Result<()> {
     Ok(())
 }
 
-const CATALOG: &str = "SELECT g.*, p.expires_at,
+const CATALOG: &str = "SELECT g.id,g.title,g.platform,g.genre,g.description,g.art,g.ram,g.vram,g.cores,g.storage,g.normal_price,
+    CASE WHEN d.ends_at<=UNIX_TIMESTAMP() THEN COALESCE(g.normal_price,g.price) ELSE g.price END AS price,
+    CASE WHEN d.ends_at<=UNIX_TIMESTAMP() THEN 'Normal' ELSE g.promo_label END AS promo_label,p.expires_at,
     EXISTS(SELECT 1 FROM game_images i WHERE i.game_id=g.id) AS uploaded_art
-    FROM games g LEFT JOIN promotions p ON p.id = (
+    FROM games g LEFT JOIN game_discount_deadlines d ON d.game_id=g.id LEFT JOIN promotions p ON p.id = (
     SELECT id FROM promotions WHERE game_id=g.id AND expires_at>UNIX_TIMESTAMP() ORDER BY id DESC LIMIT 1
 )";
 
@@ -250,6 +252,14 @@ CREATE TABLE IF NOT EXISTS giveaway_winners (
     selected_at BIGINT NOT NULL, PRIMARY KEY(giveaway_id,demo),
     FOREIGN KEY(giveaway_id) REFERENCES giveaways(id), FOREIGN KEY(user_id) REFERENCES users(id)
 ) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS chat_presence (user_id BIGINT PRIMARY KEY, seen_at BIGINT NOT NULL,
+ FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS notification_preferences (user_id BIGINT PRIMARY KEY, enabled BOOLEAN NOT NULL,
+ FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS game_discount_deadlines (game_id BIGINT PRIMARY KEY, ends_at BIGINT NOT NULL,
+ FOREIGN KEY(game_id) REFERENCES games(id) ON DELETE CASCADE) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS game_links (game_id BIGINT PRIMARY KEY, url VARCHAR(2048) NOT NULL,
+ FOREIGN KEY(game_id) REFERENCES games(id) ON DELETE CASCADE) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS audit (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, actor_id BIGINT NOT NULL, action VARCHAR(140) NOT NULL,
     subject TEXT NOT NULL, created_at BIGINT NOT NULL, FOREIGN KEY(actor_id) REFERENCES users(id)
@@ -275,6 +285,8 @@ CREATE TABLE IF NOT EXISTS chat (
     created_at BIGINT NOT NULL, hidden BOOLEAN NOT NULL DEFAULT FALSE, reported BOOLEAN NOT NULL DEFAULT FALSE,
     FOREIGN KEY(user_id) REFERENCES users(id)
 ) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS chat_channels (chat_id BIGINT PRIMARY KEY, channel VARCHAR(24) NOT NULL,
+ FOREIGN KEY(chat_id) REFERENCES chat(id) ON DELETE CASCADE) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS sanctions (
     user_id BIGINT PRIMARY KEY, reason VARCHAR(250) NOT NULL, kind VARCHAR(12) NOT NULL,
     ends_at BIGINT, FOREIGN KEY(user_id) REFERENCES users(id)

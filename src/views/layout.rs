@@ -247,6 +247,29 @@ function tick() {
   });
 }
 if (timers.length) { tick(); window.setInterval(tick, 1000); }
+const chatFeed = document.querySelector('[data-chat-feed]');
+if (chatFeed) {
+  chatFeed.scrollTop = chatFeed.scrollHeight;
+  async function refreshChat() {
+    try {
+      if (document.hidden) return;
+      const response = await fetch(location.href, {cache: 'no-store'});
+      if (!response.ok) return;
+      const next = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const atBottom = chatFeed.scrollHeight - chatFeed.scrollTop - chatFeed.clientHeight < 32;
+      for (const selector of ['[data-chat-feed]', '[data-chat-presence]', '[data-chat-count]']) {
+        const current = document.querySelector(selector);
+        const incoming = next.querySelector(selector);
+        if (incoming && current.innerHTML !== incoming.innerHTML && !current.contains(document.activeElement)) {
+          current.replaceChildren(...incoming.childNodes);
+        }
+      }
+      if (atBottom) chatFeed.scrollTop = chatFeed.scrollHeight;
+    } catch {}
+    finally { setTimeout(refreshChat, 2500); }
+  }
+  setTimeout(refreshChat, 2500);
+}
 document.querySelectorAll('[data-promo-image]').forEach((input) => {
   const preview = input.closest('form').querySelector('[data-image-preview]');
   let url;

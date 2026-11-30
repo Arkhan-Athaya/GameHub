@@ -300,6 +300,12 @@ pub async fn detail(
     } else {
         "<a role='button' class='outline' href='/login'>Masuk untuk Simpan ke Wishlist</a>".into()
     };
+    let published_link: Option<String> =
+        sqlx::query_scalar("SELECT url FROM game_links WHERE game_id=?")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?;
+    let store_link = esc(&published_link.unwrap_or_else(|| format!("{store}{title_query}")));
     let title = esc(&game.title);
     let genre = esc(&game.genre);
     let platform = esc(&game.platform);
@@ -336,7 +342,7 @@ pub async fn detail(
         <h1>{title}</h1><p>{description}</p><dl><dt>Genre</dt><dd>{genre}</dd>{credits}
         <dt>Potongan harga</dt><dd>{promotion}</dd></dl>
         <div class='price-line'><strong>{pricing}</strong><del>{normal}</del>{countdown}</div>
-        <a role='button' href='{store}{title_query}' target='_blank' rel='noopener noreferrer'>Buka di Marketplace Asal</a>{claim_link}{wishlist}
+        <a role='button' href='{store_link}' target='_blank' rel='noopener noreferrer'>Buka di Marketplace Asal</a>{claim_link}{wishlist}
         </article></section>
         {specs}<section class='panel' id='ulasan'><h2>Ulasan Game</h2><p>Belum ada ulasan.</p></section>");
     Ok(page(

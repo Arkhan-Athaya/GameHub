@@ -46,7 +46,7 @@ pub async fn promotions(
         log
     };
     let content = format!("{}<div class='split'>
-      <form class='panel' method='post' enctype='multipart/form-data' action='/api/admin/promotions/with-image'><h2>Terbitkan promo gratis</h2>{}
+      <form class='panel' method='post' enctype='multipart/form-data' action='/api/admin/promotions/with-image'><h2>Terbitkan promo gratis atau diskon</h2>{}
       <p><label>Judul game<input name='title' maxlength='100' required></label></p>
       <div class='form-grid'><p><label>Platform<select name='platform'><option>Epic Games</option><option>Steam</option><option>GOG</option></select></label></p>
       <p><label>Genre<input name='genre' maxlength='60' required></label></p></div>
@@ -57,6 +57,8 @@ pub async fn promotions(
       <p><label>VRAM (GB)<input name='vram' type='number' min='0' max='128' value='2' required></label></p>
       <p><label>Inti CPU<input name='cores' type='number' min='1' max='128' value='4' required></label></p>
       <p><label>Penyimpanan (GB)<input name='storage' type='number' min='1' max='4096' value='30' required></label></p></div>
+      <label>URL halaman game di marketplace<input type='url' name='store_url' maxlength='2048' placeholder='https://…'></label>
+      <label>Harga diskon (Rp)<input type='number' name='discount_price' min='1' placeholder='Kosongkan untuk promo gratis'></label>
       <label for='promo-image'>Gambar Promo</label>
       <input id='promo-image' name='image' type='file' accept='image/png,image/jpeg,image/webp' data-promo-image aria-describedby='promo-image-help'>
       <p id='promo-image-help'><small>Opsional. JPG, PNG, atau WebP, maksimal 768 KB.</small></p>

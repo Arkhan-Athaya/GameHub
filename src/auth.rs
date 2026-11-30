@@ -84,10 +84,8 @@ fn normalize_handle(raw: &str) -> Result<String> {
 }
 
 fn validate_password(password: &str) -> Result<()> {
-    if password.chars().count() < 12 || password.len() > 128 {
-        return Err(Error::bad(
-            "Kata sandi minimal 12 karakter dan maksimal 128 byte.",
-        ));
+    if password.is_empty() || password.len() > 128 {
+        return Err(Error::bad("Isi kata sandi dengan maksimal 128 byte."));
     }
     Ok(())
 }
@@ -234,7 +232,7 @@ fn credentials_page(
     } else {
         "current-password"
     };
-    let limit = if registration { " minlength='12'" } else { "" };
+    let limit = if registration { "" } else { "" };
     let active = |path| {
         if url == path {
             " aria-current='page'"
@@ -459,7 +457,7 @@ pub async fn reset_page(State(app): State<App>) -> Html<String> {
     let content = format!("<div class='auth-layout'><header class='section-head auth-masthead'><a href='/login' class='auth-back'>← Kembali ke Login</a><a class='brand' href='/'>GAME<strong>HUB</strong></a></header><article class='auth-panel'>{}<form method='post' action='/reset-password'>{}
      <label>Nama pengguna<input name='handle' required autocomplete='username'></label>
      <label>Kode pemulihan<input type='password' name='recovery' required maxlength='64' autocomplete='off'></label>
-     <label>Kata sandi baru<input type='password' name='password' minlength='12' maxlength='128' required autocomplete='new-password'></label>
+     <label>Kata sandi baru<input type='password' name='password' maxlength='128' required autocomplete='new-password'></label>
      <button>Reset Kata Sandi</button></form></article></div>",
      heading("AKUN LOKAL", "Reset Kata Sandi", "Gunakan kode pemulihan dari halaman profil."),csrf(&app));
     page(

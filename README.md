@@ -48,7 +48,7 @@ python3 setup.py user-add gm hana
 python3 setup.py user-add admin bima
 ```
 
-Di Windows, ganti `python3` dengan `py -3`. Jika MySQL sudah aktif, perintah yang sama bisa dijalankan dengan `cargo run -- user-add <member|gm|admin> <username>`. Terminal meminta kata sandi dan konfirmasinya tanpa menampilkan karakter. Gunakan minimum 12 karakter. Di halaman **Masuk**, tautan **Login Game Master** dan **Admin** membuka layar login masing-masing. Member bisa membuat kode pemulihan di **Profil**.
+Di Windows, ganti `python3` dengan `py -3`. Jika MySQL sudah aktif, perintah yang sama bisa dijalankan dengan `cargo run -- user-add <member|gm|admin> <username>`. Terminal meminta kata sandi dan konfirmasinya tanpa menampilkan karakter. Kata sandi wajib diisi dan maksimal 128 byte. Di halaman **Masuk**, tautan **Login Game Master** dan **Admin** membuka layar login masing-masing. Member bisa membuat kode pemulihan di **Profil**.
 
 Untuk melihat data contoh dari desain, jalankan `python3 setup.py --demo`, kemudian buka [Portal Demo](http://127.0.0.1:3000/demo). Mode ini memakai database `gamehub_demo` jika `DATABASE_URL` kosong. Saat mengatur URL sendiri, arahkan demo ke database khusus. Key stok bertanda `DEMO-` tersedia untuk mencoba redeem.
 
