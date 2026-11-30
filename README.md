@@ -77,11 +77,21 @@ Untuk menjalankan laporan langsung setelah memasang dependensi, gunakan `.venv/b
 - Untuk menambahkan data resmi: **Admin → Kelola Katalog Game → Sunting → Spesifikasi PC**. Isi minimum dan rekomendasi. Data bawaan hanya mencakup Cyberpunk 2077; model CPU/GPU yang tidak tercatat ditandai untuk verifikasi manual, bukan ditebak.
 - Uji mandiri mesin kompatibilitas: `python3 python_logic/compatibility.py --selftest`.
 
+## Pilih launcher
+
+- **Standard:** `python3 setup.py --with-logic` — beranda dan katalog lokal, cocok untuk presentasi offline. Sinkronisasi marketplace tetap dapat dijalankan manual oleh admin.
+- **Full:** `python3 setup_full.py` — beranda storefront live, sinkronisasi otomatis setiap 15 menit, Python Logic diaktifkan otomatis. Membutuhkan internet untuk data promo, kurs, dan gambar toko.
+- Kedua launcher memakai database lokal yang sama, tidak perlu membuat akun baru. Jalankan satu mode pada satu waktu karena port sama. Pada Windows gunakan `py -3 setup.py --with-logic` atau `py -3 setup_full.py`.
+- Full tetap menyediakan katalog lama melalui `/local` dan `/catalog`, serta seluruh portal anggota, GM, dan admin.
+- Harga IDR asli tidak dikonversi ulang; mata uang asing dikonversi memakai kurs referensi Frankfurter. Harga estimasi bukan jaminan harga checkout. Saat kurs gagal, tidak ada angka Rupiah karangan.
+- Storefront memiliki sampul dari CDN toko (jika tersedia), pencarian, filter toko, urutan harga/diskon/nama, dan pagination 12 penawaran. Harga besar disingkat, angka lengkap ada pada tooltip.
+- Uji konversi: `python3 python_logic/marketplace.py --selftest`. Uji Rust: `cargo test --locked`.
+
 ## Integrasi marketplace dan notifikasi
 
 - Halaman `/marketplace` menampilkan penawaran dari endpoint publik Steam Store, Epic Games Store dan GOG. Akses juga tersedia dari footer dan halaman perbandingan harga.
-- Admin → Integrasi Marketplace menyediakan status tiap sumber dan tombol sinkronisasi manual. Mode akun lokal mencoba sinkronisasi saat server dinyalakan, lalu setiap 15 menit. Mode demo tidak menjalankan sinkronisasi otomatis.
-- Python mengambil data melalui HTTPS tanpa API key atau paket tambahan. Steam menampilkan diskon pilihan, Epic promo gratis aktif, GOG diskon katalog. Data regional Indonesia digunakan; GOG meminta USD. Harga tidak dikonversi.
+- Admin → Integrasi Marketplace menyediakan status tiap sumber dan tombol sinkronisasi manual. Mode Full mencoba sinkronisasi saat server dinyalakan, lalu setiap 15 menit. Standard dan demo tidak menjalankan sinkronisasi otomatis.
+- Python mengambil data melalui HTTPS tanpa API key atau paket tambahan. Steam menampilkan diskon pilihan, Epic promo gratis aktif, GOG diskon katalog. Data regional Indonesia digunakan; GOG meminta USD. Harga asing ditampilkan sebagai estimasi Rupiah dengan tanggal kurs.
 - Snapshot live dipisahkan dari katalog manual. Jika sumber gagal, snapshot sebelumnya dipertahankan dan status menunjukkan kegagalan. Endpoint storefront publik dapat berubah dan bukan kontrak API resmi yang dijamin stabil.
 - Member menerima pengumuman promo jika pengaturan promo aktif, serta notifikasi pribadi untuk survei, redeem, dan keputusan GM. Badge dan toast diperbarui tiap 15 detik ketika halaman terlihat; tandai semua dibaca di Pusat Notifikasi.
 - Tidak ada klaim otomatis, login marketplace, email atau push ketika browser ditutup. Server dan internet harus aktif untuk sinkronisasi.
