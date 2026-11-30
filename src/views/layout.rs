@@ -198,7 +198,7 @@ pub fn page(
     let title = esc(title);
     Html(format!("<!doctype html><html lang='id' data-theme='dark'><head><meta charset='utf-8'>
       <meta name='viewport' content='width=device-width,initial-scale=1'>
-      <meta name='color-scheme' content='dark'><link rel='stylesheet' href='/theme?v=3'><script src='/gamehub-ui' defer></script>
+      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=4'><script src='/gamehub-ui' defer></script>
       <title>{title} | GameHub</title></head><body><a class='skip' href='#main'>Lewati ke konten</a>{shell}</body></html>"))
 }
 
