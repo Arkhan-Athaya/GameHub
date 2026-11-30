@@ -99,6 +99,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/login", get(auth::login_page).post(auth::login))
         .route("/login/:portal", get(auth::staff_login_page))
         .route("/register", get(auth::register_page).post(auth::register))
+        .route("/settings", get(auth::settings_page).post(auth::save_settings))
+        .route("/settings/password", post(auth::change_password))
         .route("/logout", post(auth::logout))
         .route("/reset-password", get(auth::reset_page).post(auth::reset))
         .route("/account/recovery", post(auth::recovery))
