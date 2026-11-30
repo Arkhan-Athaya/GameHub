@@ -36,7 +36,12 @@ pub async fn current(app: &App, headers: &HeaderMap) -> Result<Option<User>> {
         return Ok(None);
     };
     Ok(sqlx::query_as(
-        "SELECT u.id,u.handle,u.role,u.points, u.password_hash IS NULL AS is_demo FROM sessions s JOIN users u ON u.id=s.user_id
+        "SELECT u.id,u.handle,u.role,u.points, u.password_hash IS NULL AS is_demo,
+        COALESCE(p.display_name,'') AS display_name, COALESCE(p.bio,'') AS bio,
+        COALESCE(p.theme,'dark') AS theme, COALESCE(p.accent,'cyan') AS accent,
+        COALESCE(p.motion,1) AS motion
+        FROM sessions s JOIN users u ON u.id=s.user_id
+        LEFT JOIN user_preferences p ON p.user_id=u.id
         WHERE s.token=? AND s.expires_at>UNIX_TIMESTAMP()
         AND NOT EXISTS(SELECT 1 FROM sanctions b WHERE b.user_id=u.id AND b.kind='ban' AND (b.ends_at IS NULL OR b.ends_at>UNIX_TIMESTAMP()))
         AND (?=1 OR u.password_hash IS NOT NULL)",
@@ -551,4 +556,104 @@ pub async fn reset(State(app): State<App>, Form(form): Form<ResetForm>) -> Resul
     tx.commit().await?;
     Ok(page(&app,None,"/reset-password","Konfirmasi Reset Kata Sandi",Feedback::default(),
         "<article class='auth-panel'><h1>Kata Sandi Diperbarui</h1><a role='button' href='/login'>Kembali ke Login</a></article>".into()))
+}
+
+#[derive(Deserialize)]
+pub struct SettingsForm {
+    csrf: String,
+    display_name: String,
+    bio: String,
+    theme: String,
+    accent: String,
+    motion: Option<String>,
+}
+
+const THEMES: &[(&str, &str)] = &[("dark","Gelap · Original"),("light","Terang"),("system","Ikuti sistem")];
+const ACCENTS: &[(&str, &str)] = &[("cyan","Cyan"),("violet","Violet"),("green","Hijau"),("amber","Amber"),("rose","Rose"),("blue","Biru")];
+
+fn preference_options(choices: &[(&str, &str)], value: &str) -> String {
+    choices.iter().map(|(key,label)| format!("<option value='{key}'{}>{label}</option>",
+        if *key == value { " selected" } else { "" })).collect()
+}
+
+pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Result<Html<String>> {
+    use crate::views::layout::esc;
+    let user = current(&app, &headers).await?.ok_or(Error(StatusCode::UNAUTHORIZED,"Masuk untuk mengatur akun."))?;
+    let role = Role::parse(&user.role).unwrap_or(Role::Guest);
+    let home = if role == Role::Member { "/member/profile" } else { role.home() };
+    let security = if user.is_demo { "<p>Akun demo tidak mendukung perubahan kata sandi.</p>".to_owned() } else {
+        format!("<form class='panel' method='post' action='/settings/password'><h2>Keamanan Akun</h2>{}
+          <label>Kata sandi sekarang<input type='password' name='current' required maxlength='128' autocomplete='current-password'></label>
+          <label>Kata sandi baru<input type='password' name='password' required maxlength='128' autocomplete='new-password'></label>
+          <label>Ulangi kata sandi baru<input type='password' name='confirm' required maxlength='128' autocomplete='new-password'></label>
+          <button>Ubah Kata Sandi</button></form>",csrf(&app))
+    };
+    let content = format!("{}<a class='filter-link' href='{home}'>← Kembali</a>
+        <form class='panel' method='post' action='/settings'>{}
+        <h2>Profil</h2><p>Username: {}</p>
+        <label>Nama tampilan<input name='display_name' maxlength='64' value='{}' placeholder='Nama panggilan'></label>
+        <label>Bio<textarea name='bio' maxlength='250' rows='3'>{}</textarea></label>
+        <h2>Personalisasi Tampilan</h2><div class='form-grid'>
+        <label>Mode warna<select name='theme' data-theme-choice>{}</select></label>
+        <label>Warna aksen<select name='accent' data-accent-choice>{}</select></label></div>
+        <label><input type='checkbox' name='motion' value='on' data-motion-choice{}> Aktifkan animasi ringan</label>
+        <p class='subtle'>Pratinjau langsung. Preferensi disimpan ke akun setelah tombol Simpan ditekan.</p>
+        <button>Simpan Pengaturan</button></form>{security}",
+        heading("AKUN / PENGATURAN","Pengaturan Akun","Personalisasi profil, tampilan dan keamanan."),
+        csrf(&app),esc(&user.handle),esc(&user.display_name),esc(&user.bio),
+        preference_options(THEMES,&user.theme),preference_options(ACCENTS,&user.accent),
+        if user.motion {" checked"} else {""});
+    Ok(page(&app,Some(&user),"/settings","Pengaturan Akun",Feedback::default(),content))
+}
+
+pub async fn save_settings(State(app): State<App>, headers: HeaderMap, Form(form): Form<SettingsForm>) -> Result<Redirect> {
+    check_csrf(&app,&form.csrf)?;
+    let user = current(&app,&headers).await?.ok_or(Error(StatusCode::UNAUTHORIZED,"Masuk terlebih dahulu."))?;
+    let name = form.display_name.trim();
+    let bio = form.bio.trim();
+    if name.chars().count()>64 || bio.chars().count()>250 || name.contains('\0') || bio.contains('\0')
+        || !THEMES.iter().any(|(key,_)| *key==form.theme.as_str())
+        || !ACCENTS.iter().any(|(key,_)| *key==form.accent.as_str()) {
+        return Err(Error::bad("Pengaturan tidak valid."));
+    }
+    sqlx::query("INSERT INTO user_preferences(user_id,display_name,bio,theme,accent,motion) VALUES(?,?,?,?,?,?)
+        ON DUPLICATE KEY UPDATE display_name=VALUES(display_name),bio=VALUES(bio),theme=VALUES(theme),accent=VALUES(accent),motion=VALUES(motion)")
+        .bind(user.id).bind(name).bind(bio).bind(form.theme).bind(form.accent).bind(form.motion.is_some())
+        .execute(&app.db).await?;
+    Ok(Redirect::to("/settings"))
+}
+
+#[derive(Deserialize)]
+pub struct ChangePassword {
+    csrf: String,
+    current: String,
+    password: String,
+    confirm: String,
+}
+
+pub async fn change_password(State(app): State<App>, headers: HeaderMap, Form(form): Form<ChangePassword>) -> Result<Redirect> {
+    check_csrf(&app,&form.csrf)?;
+    let user = current(&app,&headers).await?.ok_or(Error(StatusCode::UNAUTHORIZED,"Masuk terlebih dahulu."))?;
+    if user.is_demo { return Err(Error::bad("Kata sandi akun demo tidak dapat diubah.")); }
+    validate_password(&form.current)?;
+    validate_password(&form.password)?;
+    if form.password != form.confirm { return Err(Error::bad("Konfirmasi kata sandi tidak cocok.")); }
+    let old: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=? AND password_hash IS NOT NULL")
+        .bind(user.id).fetch_one(&app.db).await?;
+    let verify = old.clone();
+    let new = password_job(&app,move || {
+        let hash = PasswordHash::new(&verify).map_err(|_| Error::internal())?;
+        if Argon2::default().verify_password(form.current.as_bytes(),&hash).is_err() {
+            return Err(Error::bad("Kata sandi saat ini salah."));
+        }
+        hash_password(&form.password)
+    }).await?;
+    let mut tx = app.db.begin().await?;
+    let changed = sqlx::query("UPDATE users SET password_hash=?,reset_hash=NULL WHERE id=? AND password_hash=?")
+        .bind(new).bind(user.id).bind(old).execute(&mut *tx).await?;
+    if changed.rows_affected()!=1 { return Err(Error::conflict("Kata sandi telah berubah. Muat ulang.")); }
+    let session = token(&headers).ok_or(Error::bad("Sesi tidak tersedia."))?;
+    sqlx::query("DELETE FROM sessions WHERE user_id=? AND token<>?").bind(user.id).bind(session.to_string()).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Redirect::to("/settings"))
 }
