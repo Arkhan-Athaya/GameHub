@@ -369,14 +369,34 @@ pub async fn catalog(
         <label>Deskripsi<textarea name='description' required>{}</textarea></label><button>Simpan</button></form>",
         if selected.is_some(){"Sunting Game"}else{"+ Tambah Game Baru"},csrf(&app),value(|g|&g.title),value(|g|&g.genre),number(|g|g.price),
         number(|g|g.ram),number(|g|g.vram),number(|g|g.cores),number(|g|g.storage),value(|g|&g.description));
+    let mut specs_editor = String::new();
+    if let Some(game) = selected {
+        let records: Vec<(String,String,String,String,i64,i64,String,String)> = sqlx::query_as(
+            "SELECT tier,os,cpu,gpu,ram,storage,storage_label,directx FROM game_specs WHERE game_id=?"
+        ).bind(game.id).fetch_all(&app.db).await?;
+        let forms: String = ["minimum","recommended"].iter().map(|tier| {
+            let record = records.iter().find(|r|r.0.as_str()==*tier);
+            let (os,cpu,gpu,ram,storage,label,dx) = record.map(|r|(esc(&r.1),esc(&r.2),esc(&r.3),r.4.to_string(),r.5.to_string(),esc(&r.6),esc(&r.7))).unwrap_or_default();
+            let title=if *tier=="minimum" {"Minimum"} else {"Rekomendasi"};
+            format!("<form class='panel' method='post' action='/api/admin/games/{}/specifications'><h3>{title}</h3>{}<input type='hidden' name='tier' value='{tier}'>
+            <label>OS<input name='os' maxlength='80' required value='{os}'></label><label>CPU<input name='cpu' maxlength='100' required value='{cpu}'></label>
+            <label>GPU<input name='gpu' maxlength='100' required value='{gpu}'></label><div class='form-grid'>
+            <label>RAM (GB)<input type='number' name='ram' min='1' max='4096' required value='{ram}'></label>
+            <label>Ruang kosong (GB)<input type='number' name='storage' min='1' max='1000000' required value='{storage}'></label></div>
+            <label>Keterangan penyimpanan<input name='storage_label' maxlength='64' required value='{label}' placeholder='70 GB SSD'></label>
+            <label>DirectX<input name='directx' maxlength='12' required value='{dx}'></label>
+            <button>Simpan {title}</button></form>",game.id,csrf(&app))
+        }).collect();
+        specs_editor=format!("<section id='spec-editor'><h2>Spesifikasi PC</h2><p>Salin kebutuhan sistem resmi dari marketplace atau penerbit. Isi kedua profil agar checker Python tersedia.</p><div class='split'>{forms}</div></section>");
+    }
     let content = format!(
-        "{}{}{}",
+        "{}{}{}{}",
         heading("ADMIN / KATALOG MARKETPLACE", "Kelola Katalog Game", ""),
         super::member::table(
             &["Judul Game", "Marketplace", "Harga Promo", "Status", "Aksi"],
             &rows
         ),
-        form
+        form, specs_editor
     );
     Ok(page(
         &app,
