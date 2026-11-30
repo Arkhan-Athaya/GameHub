@@ -435,4 +435,55 @@ body { background: var(--night); }
     *, *::before, *::after { scroll-behavior: auto !important; }
 }
 
+/* Account personalization; original Figma palette remains the default. */
+html[data-mode="light"] { --night:#f4f6fb; --panel:#fff; --raised:#e9edf5; --line:#c9d1e1; --paper:#182139; --quiet:#53617b;
+    --aqua:#006b80; --pico-color-scheme:light; color-scheme:light;
+    --pico-form-element-border-color:#a4afc4; --pico-form-element-color:var(--paper);
+    --pico-h1-color:var(--paper); --pico-h2-color:var(--paper); --pico-h3-color:var(--paper);
+    --pico-h4-color:var(--paper); --pico-h5-color:var(--paper); --pico-h6-color:var(--paper);
+    --pico-secondary-inverse:var(--paper); }
+@media (prefers-color-scheme: light) { html[data-mode="system"] { --night:#f4f6fb; --panel:#fff; --raised:#e9edf5; --line:#c9d1e1; --paper:#182139; --quiet:#53617b;
+    --aqua:#006b80; --pico-color-scheme:light; color-scheme:light;
+    --pico-form-element-border-color:#a4afc4; --pico-form-element-color:var(--paper);
+    --pico-h1-color:var(--paper); --pico-h2-color:var(--paper); --pico-h3-color:var(--paper);
+    --pico-h4-color:var(--paper); --pico-h5-color:var(--paper); --pico-h6-color:var(--paper);
+    --pico-secondary-inverse:var(--paper); } }
+html[data-accent="violet"] { --aqua:#b69bff; }
+html[data-accent="green"] { --aqua:#75e6a0; }
+html[data-accent="amber"] { --aqua:#ffc56c; }
+html[data-accent="rose"] { --aqua:#ffa6c1; }
+html[data-accent="blue"] { --aqua:#8dbbff; }
+html[data-mode="light"][data-accent="violet"] { --aqua:#6941bf; }
+html[data-mode="light"][data-accent="green"] { --aqua:#176c43; }
+html[data-mode="light"][data-accent="amber"] { --aqua:#875000; }
+html[data-mode="light"][data-accent="rose"] { --aqua:#a32b55; }
+html[data-mode="light"][data-accent="blue"] { --aqua:#2459a6; }
+@media (prefers-color-scheme: light) {
+ html[data-mode="system"][data-accent="violet"] { --aqua:#6941bf; }
+ html[data-mode="system"][data-accent="green"] { --aqua:#176c43; }
+ html[data-mode="system"][data-accent="amber"] { --aqua:#875000; }
+ html[data-mode="system"][data-accent="rose"] { --aqua:#a32b55; }
+ html[data-mode="system"][data-accent="blue"] { --aqua:#2459a6; }
+}
+html[data-mode] {
+    --pico-primary-hover:var(--aqua);
+    --pico-primary-hover-background:var(--aqua);
+    --pico-primary-hover-border:var(--aqua);
+    --pico-primary-focus:color-mix(in srgb,var(--aqua) 35%,transparent);
+    --pico-primary-underline:var(--aqua);
+}
+html[data-motion="on"] .game-card { transition: border-color .18s, box-shadow .18s; }
+html[data-motion="on"] .game-card .cover { transition: filter .18s; }
+html[data-motion="on"] .game-card:hover { box-shadow:0 0 0 1px var(--aqua); }
+html[data-motion="on"] .game-card:hover .cover { filter:brightness(1.07); }
+html[data-motion="on"] :is(button,a[role="button"]):active { transform:translateY(1px); }
+@keyframes gamehub-enter { from { opacity:.82; transform:translateY(3px); } to { opacity:1; transform:none; } }
+html[data-motion="on"] .page-title { animation:gamehub-enter .18s ease-out both; }
+html[data-motion="off"] { --pico-transition:0s; }
+html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after { animation:none !important; transition:none !important; }
+@media (prefers-reduced-motion: reduce) {
+ html[data-motion] { --pico-transition:0s; }
+ html[data-motion] *, html[data-motion] *::before, html[data-motion] *::after { animation:none !important; transition:none !important; }
+}
+
 "#;
