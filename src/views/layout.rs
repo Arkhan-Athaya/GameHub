@@ -63,6 +63,7 @@ const ADMIN: &[(&str, &str, &str)] = &[
     ("/admin/accounts", "Manajemen Akun & Role", "accounts"),
     ("/admin/catalog", "Kelola Katalog Game", "catalog"),
     ("/admin", "Notifikasi game gratis", "free"),
+    ("/admin/marketplace", "Integrasi Marketplace", "catalog"),
     ("/admin/bridge", "Python Logic", "stock"),
 ];
 
@@ -132,7 +133,7 @@ pub fn page(
         ""
     };
     let session = match user {
-        Some(user) if role == Role::Member => format!("<a class='tag accent' href='/member/surveys'>{}{} Poin</a> <a class='tag' href='/member/notifications'>{}Notifikasi</a> {}", icon("points"), grouped(user.points), icon("notifications"), logout(app, "Keluar")),
+        Some(user) if role == Role::Member => format!("<a class='tag accent' href='/member/surveys'>{}{} Poin</a> <a class='tag' href='/member/notifications'>{}Notifikasi <span data-unread-count hidden class='unread-count'>0</span></a> {}", icon("points"), grouped(user.points), icon("notifications"), logout(app, "Keluar")),
         Some(_) if role != Role::Guest => logout(app, "Keluar"),
         _ => format!("<a class='tag' href='/login'>{}Masuk</a> <a class='tag accent' href='/register'>Daftar Gratis</a>",icon("signin")),
     };
@@ -193,7 +194,7 @@ pub fn page(
         format!("<header class='site-header' data-portal='{portal}'><div class='container site-bar'>{brand}{search}
             <div class='session'>{session}</div></div><div class='nav-rail'><div class='container nav-inner'>{nav}<span>{nav_end}</span></div></div></header>
             <main id='main' class='container page-content'>{content}</main>
-            <footer class='site-footer'><div class='container section-head'>{footnote}<span class='actions'>{demo_link}{footer_link}</span></div></footer>")
+            <footer class='site-footer'><div class='container section-head'>{footnote}<span class='actions'><a href='/marketplace'>Marketplace Live</a>{demo_link}{footer_link}</span></div></footer>")
     };
     let title = esc(title);
     let mode = match user.map(|u|u.theme.as_str()) { Some("light") => "light", Some("system") => "system", _ => "dark" };
@@ -201,7 +202,7 @@ pub fn page(
     let motion = if user.is_some_and(|u|!u.motion) {"off"} else {"on"};
     Html(format!("<!doctype html><html lang='id' data-theme='dark' data-mode='{mode}' data-accent='{accent}' data-motion='{motion}'><head><meta charset='utf-8'>
       <meta name='viewport' content='width=device-width,initial-scale=1'>
-      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=6'><script src='/gamehub-ui' defer></script>
+      <meta name='color-scheme' content='dark'><link rel='preload' href='/static/fonts/jetbrains-mono-400.woff2' as='font' type='font/woff2' crossorigin><link rel='preload' href='/static/fonts/silkscreen-400.woff2' as='font' type='font/woff2' crossorigin><link rel='stylesheet' href='/theme?v=7'><script src='/gamehub-ui' defer></script>
       <title>{title} | GameHub</title></head><body><a class='skip' href='#main'>Lewati ke konten</a>{shell}</body></html>"))
 }
 
@@ -247,6 +248,38 @@ const motionChoice = document.querySelector('[data-motion-choice]');
 if (themeChoice) themeChoice.addEventListener('change', () => document.documentElement.dataset.mode = themeChoice.value);
 if (accentChoice) accentChoice.addEventListener('change', () => document.documentElement.dataset.accent = accentChoice.value);
 if (motionChoice) motionChoice.addEventListener('change', () => document.documentElement.dataset.motion = motionChoice.checked ? 'on' : 'off');
+const unread = document.querySelector('[data-unread-count]');
+if (unread) {
+  let previous = null;
+  let busy = false;
+  async function refreshUnread() {
+    if (busy || document.hidden) return;
+    busy = true;
+    try {
+      const res = await fetch('/api/member/notifications/unread', {cache:'no-store'});
+      if (!res.ok) return;
+      const data = await res.json();
+      const count = Number(data.count);
+      if (!Number.isFinite(count)) return;
+      unread.textContent = count > 99 ? '99+' : String(count);
+      unread.hidden = count === 0;
+      if (previous !== null && count > previous) {
+        const toast = document.createElement('a');
+        toast.className = 'notification-toast';
+        toast.href = '/member/notifications';
+        toast.setAttribute('role','status');
+        toast.textContent = (count-previous) + ' notifikasi baru — Buka';
+        document.querySelector('.notification-toast')?.remove();
+        document.body.append(toast);
+        setTimeout(() => toast.remove(), 6500);
+      }
+      previous = count;
+    } catch {} finally { busy = false; }
+  }
+  refreshUnread();
+  setInterval(refreshUnread, 15000);
+  document.addEventListener('visibilitychange',refreshUnread);
+}
 const timers = document.querySelectorAll('[data-deadline]');
 function tick() {
   timers.forEach((timer) => {
