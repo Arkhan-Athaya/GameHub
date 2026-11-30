@@ -2,7 +2,7 @@
 
 **GameHub** adalah portal lokal untuk menemukan diskon dan promo game PC, membandingkan harga marketplace, menjalankan survei sponsor, serta menukar poin dengan game key. Axum merender antarmuka dari Rust, SQLx menyimpan data ke MySQL/MariaDB, dan **Python Logic** membaca database yang sama untuk simulasi transaksi.
 
-[Desain GameHub di Figma](https://www.figma.com/design/XESNu5XEdi44cNscXwgiqa/GameHub?node-id=2036-2)
+[Desain GameHub di Figma](https://www.figma.com/design/XESNu5XEdi44cNscXwgiqa/GameHub?node-id=2036-2&t=5mC0Ke0sLOqna3xO-1)
 
 | Portal | Alur utama |
 | --- | --- |
