@@ -84,7 +84,7 @@ pub async fn approval(
     Ok(page(
         &app,
         Some(&gm),
-        "/gm",
+        if app.full { "/gm/approval" } else { "/gm" },
         "Approval Giveaway",
         feedback,
         content,
@@ -221,7 +221,7 @@ pub async fn moderation(State(app): State<App>, headers: HeaderMap) -> Result<Ht
         })
         .collect();
     let content=format!("{}<h2>Laporan Konten Komunitas</h2>{}
-        <div class='portal-grid gm-overview'><article><h2>Undian Giveaway Aktif</h2>{giveaway}<a href='/gm'>Kelola Giveaway</a></article>
+        <div class='portal-grid gm-overview'><article><h2>Undian Giveaway Aktif</h2>{giveaway}<a href='{}'>Kelola Giveaway</a></article>
         <article><h2>Stok Game Key GM</h2>{inventory}<a href='/gm/stock'>Stok Game Key</a></article></div>
         <div class='section-head moderation-title'><h2>Sanksi, Hukuman &amp; Banned User Nakal</h2><p>Tindak akun bot survei, spam chat, atau penyalahgunaan redeem</p></div>
         <form class='panel' method='post' action='/api/gm/sanctions'>{}<div class='form-grid sanction-fields'>
@@ -230,7 +230,7 @@ pub async fn moderation(State(app): State<App>, headers: HeaderMap) -> Result<Ht
           <label>Alasan Pelanggaran<input name='reason' placeholder='Bot Survei &amp; Spam Phishing' required maxlength='250'></label>
         </div><button>Terapkan Sanksi</button></form>{}",
         heading("GAME MASTER / KONTROL KOMUNITAS & GIVEAWAY","Moderasi Komunitas, Giveaway & Stok Key",""),
-        super::member::table(&["Pelapor / Akun","Topik Dilaporkan","Tindakan GM"],&reports),csrf(&app),
+        super::member::table(&["Pelapor / Akun","Topik Dilaporkan","Tindakan GM"],&reports),if app.full {"/gm/approval"} else {"/gm"},csrf(&app),
         super::member::table(&["Username","Pelanggaran","Status Sanksi","Aksi GM"],&sanctions));
     Ok(page(
         &app,
